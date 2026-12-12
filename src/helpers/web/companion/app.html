@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Farscape</title>
+<title>Serenity</title>
 <link rel="icon" type="image/png" href="/favicon.ico">
 <style>
 :root{--ink:#ebeff2;--muted:#b8c4cd;--surface:#202326;--input:#262e33;--button:#293238;--border:#52616b;--body:#13171a;--lane:#14181a;--bubble:#1f2529;--out:#28413d;--active:#294c70;--accent:#7cdbc2;--accent-ink:#0d1f1a;--bad:#ff8a80;--warn:#ffcc80;--ok:#7cdbc2}
@@ -174,7 +174,7 @@ nav button[aria-pressed=true]{background:var(--active)}
 <body>
 <div class="app" id="app">
   <header>
-    <span class="wordmark">Farscape</span>
+    <span class="wordmark">Serenity</span>
     <span class="node" id="node"></span>
     <span class="pill" id="netpill">Connecting…</span>
     <span class="spacer"></span>
@@ -673,7 +673,7 @@ nav button[aria-pressed=true]{background:var(--active)}
     });
 
     var unread = all.reduce(function (s, c) { return s + c.unread; }, 0);
-    document.title = unread ? "(" + unread + ") Farscape" : "Farscape";
+    document.title = unread ? "(" + unread + ") Serenity" : "Serenity";
     var mark = $("markAllRead");
     mark.disabled = !unread;
     mark.title = unread ? "Mark all as read (" + unread + " unread)" : "Mark all as read (nothing unread)";

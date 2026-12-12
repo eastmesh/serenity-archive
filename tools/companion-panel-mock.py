@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A pretend Farscape web companion, for working on the pages without a device.
+"""A pretend Serenity web companion, for working on the pages without a device.
 
     python3 tools/companion-panel-mock.py [--port 8080]
 
@@ -33,7 +33,7 @@ dev = {
     "boot": random.randint(1, 2**31),
     "rev": 0,
     "seq": 0,
-    "name": "Farscape Test",
+    "name": "Serenity Test",
     "key": hashlib.sha256(b"self").hexdigest(),
     "password": "password",
     "token": "",
@@ -60,7 +60,7 @@ CONTACTS = [
      "heard": int(time.time()) - random.randint(60, 90000), "direct": random.random() < 0.5, "fav": n == "Alice"}
     for n, t in zip(NAMES, TYPES)
 ]
-CHATTER = ["anyone on?", "heard you 5/5", "@[Farscape Test] are you there?", "testing from the hill",
+CHATTER = ["anyone on?", "heard you 5/5", "@[Serenity Test] are you there?", "testing from the hill",
            "rain on the way", "morning all", "great signal today, three hops to the coast"]
 
 
@@ -307,7 +307,7 @@ def eink_page(query):
               'x.send(null);}setTimeout(check,10000);})();</script><noscript><meta http-equiv="refresh" content="60; url=%s">'
               '</noscript>' % (eink_stamp(entries, track, now, tz), u, eink_link(tracks, track, amp="&"),
                                eink_link(tracks, track)))
-    h += ('</head><body><header><h1>Farscape timeline</h1><p class="status">%s%supdated %s</p>'
+    h += ('</head><body><header><h1>Serenity timeline</h1><p class="status">%s%supdated %s</p>'
           '<a class="back" href="/">Full page</a></header>' % (esc(dev["name"]), DOT, clock(now, tz)))
 
     def pager():
@@ -367,7 +367,7 @@ def eink_page(query):
 
 
 def eink_sign_in(error=None):
-    return (eink_head("Sign in") + '</head><body><header><h1>Farscape</h1><p class="status">E-reader page</p></header>'
+    return (eink_head("Sign in") + '</head><body><header><h1>Serenity</h1><p class="status">E-reader page</p></header>'
             + ('<p class="error">%s</p>' % esc(error) if error else "")
             + '<form method="post" action="/eink"><input type="hidden" name="a" value="login">'
               '<label for="p">Password</label><input id="p" type="password" name="password">'
@@ -617,7 +617,7 @@ class Handler(BaseHTTPRequestHandler):
                     "radio": {"freq": 915.0, "bw": 250.0, "sf": 10, "cr": 5, "tx": 22},
                     "wifi": {"ssid": dev["ssid"], "connected": connected, "ip": "192.168.1.50" if connected else "",
                              "setupNetwork": setup_network_up(),
-                             "setupNetworkAllowed": dev["setup_allowed"], "apName": "Farscape-" + dev["key"][:4].upper(),
+                             "setupNetworkAllowed": dev["setup_allowed"], "apName": "Serenity-" + dev["key"][:4].upper(),
                              "apAlways": dev["ap_always"], "apPassword": len(dev["ap_pwd"]) >= 8},
                     "tz": dev["tz"],
                     "defaultPassword": dev["password"] == "password", "historySize": HISTORY,
@@ -748,7 +748,7 @@ def main():
         add(peer=CONTACTS[0]["key"], name="Alice", text="hi from Alice", ts=int(time.time()) - 600)
     if not args.quiet:
         threading.Thread(target=chatter, daemon=True).start()
-    print(f"Farscape companion mock on http://127.0.0.1:{args.port}/ (password: password)")
+    print(f"Serenity companion mock on http://127.0.0.1:{args.port}/ (password: password)")
     ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 
 

@@ -84,7 +84,7 @@ void FarscapeWeb::begin(FILESYSTEM* fs, MyMesh* mesh, const char* legacy_ssid, c
 
   _network.begin(fs, 0, legacy_ssid, legacy_pwd);
   char ap_ssid[24];
-  snprintf(ap_ssid, sizeof(ap_ssid), "Farscape-%02X%02X", self_pub_key[0], self_pub_key[1]);
+  snprintf(ap_ssid, sizeof(ap_ssid), "Serenity-%02X%02X", self_pub_key[0], self_pub_key[1]);
   _network.setSetupApSsid(ap_ssid);
 
   _web.setCommandRunner(this);

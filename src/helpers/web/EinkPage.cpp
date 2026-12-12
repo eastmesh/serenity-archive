@@ -404,7 +404,7 @@ void timeline(Writer& w, const Source& src, const Context& ctx, const Query& q) 
     link(w, src, track, nullptr, nullptr, true);
     w.raw("\"></noscript>");
   }
-  w.raw("</head><body><header><h1>Farscape timeline</h1><p class=\"status\">");
+  w.raw("</head><body><header><h1>Serenity timeline</h1><p class=\"status\">");
   w.esc(ctx.device != nullptr ? ctx.device : "");
   w.raw(kDot);
   w.raw("updated ");
@@ -718,7 +718,7 @@ size_t renderStamp(const Source& src, const Context& ctx, const char* query, cha
 size_t renderSignIn(const char* error, char* buf, size_t cap) {
   Writer w(buf, cap);
   head(w, "Sign in");
-  w.raw("</head><body><header><h1>Farscape</h1><p class=\"status\">E-reader page</p></header>");
+  w.raw("</head><body><header><h1>Serenity</h1><p class=\"status\">E-reader page</p></header>");
   if (error != nullptr) {
     w.raw("<p class=\"error\">");
     w.esc(error);

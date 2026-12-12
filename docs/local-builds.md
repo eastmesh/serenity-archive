@@ -1,6 +1,6 @@
 # Build and Flash
 
-Every pull request merged into `main` is built by GitHub Actions: open the latest **Build firmware** run on the repository's Actions tab and download your board's artifact (signed in to GitHub). Version tags such as `v0.5.0` also build every target and publish a GitHub release with individual OTA `.bin` files, merged full-flash `.bin` files, and `SHA256SUMS`. Or build the firmware from source as below. The repository uses [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python tooling and runs PlatformIO through `uv run`.
+Every pull request merged into `main` is built by GitHub Actions: open the latest **Build firmware** run on the repository's Actions tab and download your board's artifact (signed in to GitHub). Version tags such as `v0.5.0` also build every target and publish a GitHub release with individual OTA `.bin` files, merged full-flash `.bin` files, and `SHA256SUMS`. The artifacts and release files are named after the build: `serenity-<build>.bin` is the image for updating from the page, and `serenity-<build>-merged.bin` is the full-flash image to write at `0x0`. Or build the firmware from source as below. The repository uses [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python tooling and runs PlatformIO through `uv run`.
 
 ## Setup
 

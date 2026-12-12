@@ -2,11 +2,11 @@
 
 MeshCore companion firmware for ESP32 boards with a chat page built in, for the [Farscape companion app](https://github.com/eastmesh/farscape) project. The radio joins your home Wi-Fi, or opens its own setup network when it can't, and any phone or computer on that network can open it in a browser to read and send messages. No app or always-on computer is needed.
 
-![The Farscape web companion's chat page in dark mode, showing a channel with sender-coloured messages and the composer](./docs/_assets/companion_web_chat_dark.png)
+![The Serenity web companion's chat page in dark mode, showing a channel with sender-coloured messages and the composer](./docs/_assets/companion_web_chat_dark.png)
 
 ## What it does
 
-- **Wi-Fi with a setup fallback.** With no Wi-Fi saved, or when it can't connect for a minute, the radio opens an open network called `Farscape-XXXX`. Join it and most phones pop up its sign-in page (or open `http://192.168.4.1/`), then enter your Wi-Fi details; the page then shows the radio's address on your network. It can also keep that network on all the time, with a WPA/WPA2 password, so devices can reach the radio away from your Wi-Fi.
+- **Wi-Fi with a setup fallback.** With no Wi-Fi saved, or when it can't connect for a minute, the radio opens an open network called `Serenity-XXXX`. Join it and most phones pop up its sign-in page (or open `http://192.168.4.1/`), then enter your Wi-Fi details; the page then shows the radio's address on your network. It can also keep that network on all the time, with a WPA/WPA2 password, so devices can reach the radio away from your Wi-Fi.
 - **Chat in the browser.** Recent chats, channels and every companion and room server on the radio in one list, as in Farscape's Chat, so you can message any contact. Unread counts, sender colours, and when each contact was last heard. Long messages are split between words and sent five seconds apart. Tap a message to reply, copy it or send it again.
 - **Timeline.** Every conversation as a row against a time ruler, as in Farscape: drag or scroll to move through time, set the span from 1 minute to 24 hours, tap a row to write to it. Farscape's playback, colours, groups and row controls are left out.
 - **Contacts, channels and settings.** Search the radio's contacts, add contacts by public key, link, contact card or share code, remove contacts and delete a chat's history (press and hold it), choose which kinds of node the radio saves automatically, add `#hashtag` or private channels, change the device name and web password, send adverts, and install firmware updates from the page.
@@ -14,7 +14,7 @@ MeshCore companion firmware for ESP32 boards with a chat page built in, for the 
 - **Shared history.** The device keeps recent messages (2,000 on boards with PSRAM, 160 without), including ones sent and received through MeshCore apps. Each browser also keeps its own copy of the last 1,500.
 - **MeshCore apps still work.** They connect over Wi-Fi on port 5000, as with MeshCore's own Wi-Fi companion firmware.
 
-The full guide is [Farscape Web Companion](./docs/companion-web.md).
+The full guide is [Serenity Web Companion](./docs/companion-web.md).
 
 ## Screenshots
 
@@ -63,7 +63,7 @@ The [full list](./docs/companion-web.md#supported-boards) gives each board's bui
 
 ## Get the firmware
 
-Every pull request merged into `main` is built by GitHub Actions: open the latest **Build firmware** run on the repository's Actions tab and download your board's artifact (signed in to GitHub). Version tags such as `v0.5.0` also build every target and publish a GitHub release with individual OTA `.bin` files, merged full-flash images, and `SHA256SUMS`. For an existing release, download the matching `.bin` from GitHub Releases. To build from source instead:
+Every pull request merged into `main` is built by GitHub Actions: open the latest **Build firmware** run on the repository's Actions tab and download your board's artifact (signed in to GitHub). Version tags such as `v0.5.0` also build every target and publish a GitHub release with individual OTA `.bin` files, merged full-flash images, and `SHA256SUMS`. Each file is named after its build: `serenity-<build>.bin` for updating from the page and `serenity-<build>-merged.bin` for a full flash. For an existing release, download the matching `.bin` from GitHub Releases. To build from source instead:
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 2. From this folder, run `uv sync`.

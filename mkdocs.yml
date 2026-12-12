@@ -37,5 +37,5 @@ extra_css:
 
 nav:
   - Home: index.md
-  - Farscape Web Companion: companion-web.md
+  - Serenity Web Companion: companion-web.md
   - Build and Flash: local-builds.md

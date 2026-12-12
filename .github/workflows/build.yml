@@ -1,6 +1,7 @@
-# Build and publish a complete Farscape firmware release from a version tag.
+# Build and publish a complete Serenity firmware release from a version tag.
 # Create/push a tag such as v0.5.0 to build each configured board and publish
-# individual OTA firmware.bin images and SHA256SUMS on the GitHub release.
+# its OTA image (serenity-<build>.bin), full-flash image
+# (serenity-<build>-merged.bin) and SHA256SUMS on the GitHub release.
 name: Build firmware
 
 on:
@@ -79,11 +80,11 @@ jobs:
       - name: Collect firmware
         run: |
           mkdir -p out
-          cp ".pio/build/${{ matrix.env }}/firmware.bin" "out/${{ matrix.env }}.bin"
-          cp ".pio/build/${{ matrix.env }}/firmware-merged.bin" "out/${{ matrix.env }}-merged.bin"
+          cp ".pio/build/${{ matrix.env }}/firmware.bin" "out/serenity-${{ matrix.env }}.bin"
+          cp ".pio/build/${{ matrix.env }}/firmware-merged.bin" "out/serenity-${{ matrix.env }}-merged.bin"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.env }}
+          name: serenity-${{ matrix.env }}
           path: out/*.bin
           if-no-files-found: error
 
@@ -98,7 +99,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
-          pattern: '*'
+          pattern: 'serenity-*'
           merge-multiple: true
       - name: Verify matrix outputs and write checksums
         env:
@@ -115,8 +116,8 @@ jobs:
           bins = sorted(assets.glob("*.bin"))
           ota = sorted(p for p in bins if not p.name.endswith("-merged.bin"))
           merged = sorted(p for p in bins if p.name.endswith("-merged.bin"))
-          expected_ota = {f"{env}.bin" for env in expected}
-          expected_merged = {f"{env}-merged.bin" for env in expected}
+          expected_ota = {f"serenity-{env}.bin" for env in expected}
+          expected_merged = {f"serenity-{env}-merged.bin" for env in expected}
           actual_ota = {p.name for p in ota}
           actual_merged = {p.name for p in merged}
           if actual_ota != expected_ota:
@@ -134,7 +135,7 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          name: Farscape Firmware ${{ github.ref_name }}
+          name: Serenity Firmware ${{ github.ref_name }}
           generate_release_notes: true
           files: |
             release-assets/*.bin

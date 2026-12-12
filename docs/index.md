@@ -2,11 +2,11 @@
 
 Serenity is MeshCore companion firmware for ESP32 boards with a chat page built in. The radio joins your home Wi-Fi, or opens its own setup network when it can't, and any phone or computer on that network can read and send messages from a browser. It includes a web companion inspired by the [Farscape app](https://github.com/eastmesh/farscape).
 
-![The Farscape web companion's chat page](./_assets/companion_web_chat_dark.png)
+![The Serenity web companion's chat page](./_assets/companion_web_chat_dark.png)
 
 ## Start here
 
-- **Set up and use it, and find your board's build:** [Farscape Web Companion](./companion-web.md)
+- **Set up and use it, and find your board's build:** [Serenity Web Companion](./companion-web.md)
 - **Build and flash it:** [Build and Flash](./local-builds.md)
 
 There are no prebuilt releases yet: build the firmware from source and flash it over USB. Later updates can be installed from the page.

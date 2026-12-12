@@ -165,7 +165,7 @@ static void startMdns() {
     MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
     MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
 #if defined(FARSCAPE_WEB)
-    MDNS.addService("http", "tcp", 80);     // the Farscape web interface
+    MDNS.addService("http", "tcp", 80);     // the Serenity web companion
 #endif
   }
 }

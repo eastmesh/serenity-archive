@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake the Farscape companion web pages into src/helpers/web/CompanionPanelHtml.h.
+"""Bake the Serenity companion web pages into src/helpers/web/CompanionPanelHtml.h.
 
 Edit src/helpers/web/companion/login.html, app.html and portal.html (the setup
 network's landing page), then run:

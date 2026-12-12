@@ -1,4 +1,4 @@
-# Farscape Web Companion
+# Serenity Web Companion
 
 The `*_companion_radio_web` builds are MeshCore companion radios with a chat page built in. The radio joins your Wi-Fi, or opens its own setup network when it can't, and any browser on that network can open it to read and send messages. No app or computer needs to stay connected.
 
@@ -80,7 +80,7 @@ None of these builds has been tested on hardware yet. They all compile, except t
 ## First setup
 
 1. Flash the build and power the radio.
-2. With no Wi-Fi saved, it opens an open network called **Farscape-XXXX** (`XXXX` is the start of its public key). Join it.
+2. With no Wi-Fi saved, it opens an open network called **Serenity-XXXX** (`XXXX` is the start of its public key). Join it.
 3. Most phones, tablets and laptops then show a sign-in window with the radio's landing page (see [The setup network's sign-in page](#the-setup-networks-sign-in-page)). Tap **Sign in and set up Wi-Fi**. If nothing pops up, open `http://192.168.4.1/`.
 4. Sign in with the password **password**.
 5. In **Settings → Wi-Fi**, enter your network name and password and press **Save and connect**. The page waits for the device to join, then shows its address on your network, such as `http://192.168.1.50/`, with a bar at the top to copy it. The setup network stays up a few minutes for anyone still on it, then closes.
@@ -100,7 +100,7 @@ While the open setup network is up, the device answers every name lookup on it w
 
 ### Keeping the device's own network on
 
-The device can keep its **Farscape-XXXX** network up all the time, alongside your Wi-Fi, so a phone, e-reader or games console can reach the radio wherever it is, with or without your Wi-Fi. In **Settings → Wi-Fi → The device's own network**, tick **Keep it on, even when Wi-Fi works**, choose a password (8 to 63 characters) and press **Save**. From the CLI: `set setup.ap.pwd <password>`, then `set setup.ap always`.
+The device can keep its **Serenity-XXXX** network up all the time, alongside your Wi-Fi, so a phone, e-reader or games console can reach the radio wherever it is, with or without your Wi-Fi. In **Settings → Wi-Fi → The device's own network**, tick **Keep it on, even when Wi-Fi works**, choose a password (8 to 63 characters) and press **Save**. From the CLI: `set setup.ap.pwd <password>`, then `set setup.ap always`.
 
 - While it's kept on, the network needs that password. It uses WPA/WPA2, so devices that only know WPA (a PSP, for example) can join as well as current ones. When it isn't kept on, the setup network stays open as before.
 - On it, the device is at `http://192.168.4.1/`. Devices on it can reach the radio but not your Wi-Fi or the internet.
