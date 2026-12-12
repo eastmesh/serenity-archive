@@ -1,9 +1,9 @@
-site_name: Farscape Firmware Docs
-site_url: https://eastmesh.github.io/farscape-firmware/
+site_name: Serenity Firmware Docs
+site_url: https://eastmesh.github.io/serenity/
 site_description: MeshCore companion firmware for ESP32 boards with a built-in chat page
 
-repo_name: eastmesh/farscape-firmware
-repo_url: https://github.com/eastmesh/farscape-firmware
+repo_name: eastmesh/serenity
+repo_url: https://github.com/eastmesh/serenity
 edit_uri: edit/main/docs/
 docs_dir: docs
 

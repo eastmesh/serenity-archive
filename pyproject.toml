@@ -1,7 +1,7 @@
 [project]
-name = "farscape-firmware"
+name = "serenity-firmware"
 version = "0.1.0"
-description = "Build tooling for Farscape Firmware, a MeshCore web companion"
+description = "Build tooling for Serenity MeshCore companion firmware"
 requires-python = ">=3.11"
 dependencies = [
     "platformio>=6.1.18,<7",

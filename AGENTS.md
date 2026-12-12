@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Farscape Firmware: MeshCore companion firmware for ESP32 boards with a chat page built in (the Farscape web companion). It started as a copy of MeshCore-EastMesh, which is built on upstream MeshCore; everything except the web companion and the MeshCore code it uses has been removed.
+Serenity: MeshCore companion firmware for ESP32 boards with a chat page built in (the Farscape web companion). It started as a copy of MeshCore-EastMesh, which is built on upstream MeshCore; everything except the web companion and the MeshCore code it uses has been removed.
 
 - the web companion: `examples/companion_radio/FarscapeWeb.*` and `MyMeshWeb.cpp`, the page in `src/helpers/web/companion/`, and the `FARSCAPE_WEB` hooks in `examples/companion_radio/MyMesh.cpp` and `main.cpp`
 - one or more `*_companion_radio_web` builds per ESP32 board in `variants/<board>/platformio.ini`

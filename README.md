@@ -1,6 +1,6 @@
-# Farscape Firmware
+# Serenity Firmware
 
-MeshCore companion firmware for ESP32 boards with a chat page built in, for the [Farscape](https://github.com/eastmesh/farscape) project. The radio joins your home Wi-Fi, or opens its own setup network when it can't, and any phone or computer on that network can open it in a browser to read and send messages. No app or always-on computer is needed.
+MeshCore companion firmware for ESP32 boards with a chat page built in, for the [Farscape companion app](https://github.com/eastmesh/farscape) project. The radio joins your home Wi-Fi, or opens its own setup network when it can't, and any phone or computer on that network can open it in a browser to read and send messages. No app or always-on computer is needed.
 
 ![The Farscape web companion's chat page in dark mode, showing a channel with sender-coloured messages and the composer](./docs/_assets/companion_web_chat_dark.png)
 

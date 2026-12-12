@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Farscape Firmware has no releases yet. Security fixes go to `main`; build
+Serenity has no releases yet. Security fixes go to `main`; build
 from the latest `main` to get them.
 
 Vulnerabilities in core MeshCore code are best reported to

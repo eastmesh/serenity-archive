@@ -1,8 +1,8 @@
-# Contributing to Farscape Firmware
+# Contributing to Serenity
 
 Thanks for considering contributing to this project!
 
-This repository is Farscape Firmware: MeshCore companion firmware for ESP32 boards with a chat page built in. Changes to the web companion and its board builds belong here. Bugs in core MeshCore behaviour are usually better reported to [MeshCore](https://github.com/meshcore-dev/MeshCore), so the fix reaches everyone. Pull requests here target `main`; see `AGENTS.md` for how the code is laid out and tested.
+This repository is Serenity: MeshCore companion firmware for ESP32 boards with a chat page built in. Changes to the web companion and its board builds belong here. Bugs in core MeshCore behaviour are usually better reported to [MeshCore](https://github.com/meshcore-dev/MeshCore), so the fix reaches everyone. Pull requests here target `main`; see `AGENTS.md` for how the code is laid out and tested.
 
 The guidance below is kept from MeshCore.
 
