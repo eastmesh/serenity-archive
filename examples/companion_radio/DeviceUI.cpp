@@ -78,7 +78,8 @@ constexpr int kDraftLines = 3;
 constexpr int kMaxLines = 24;      // lines of one message
 constexpr int kMaxDirect = 48;     // direct conversations in the chat list
 constexpr int kMaxReadMarks = 64;
-constexpr int kDeviceActions = 4;
+constexpr int kDeviceActions = 5;
+constexpr int kDeviceRowH = 22;
 // Timeline
 constexpr int kNameW = 66;          // the conversation names on the left
 constexpr int kLaneX = kNameW;
@@ -92,7 +93,25 @@ constexpr int kTimelineBarH = 26;   // the message box under the timeline
 constexpr float kLiveAt = 0.85f;    // where "now" sits while following the newest messages
 const uint32_t kSpans[] = {60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400};
 constexpr int kSpanCount = sizeof(kSpans) / sizeof(kSpans[0]);
-constexpr int kDefaultSpan = 6;     // an hour
+constexpr uint32_t kMinSpan = 60, kMaxSpan = 86400, kDefaultSpan = 3600;
+
+// Touch: what a tap at a place on the screen does, recorded while drawing.
+enum HitKind : uint8_t { kHitTab, kHitRow, kHitTlRow, kHitClip, kHitButton, kHitMenu, kHitDismiss, kHitBlock, kHitToast };
+enum Button : int16_t {
+  kBtnZoomIn, kBtnZoomOut, kBtnLatest, kBtnMenu, kBtnSend, kBtnBack, kBtnOk, kBtnCancel, kBtnReply, kBtnOpen, kBtnClose
+};
+struct Hit {
+  int16_t x, y, w, h;
+  uint8_t kind;
+  int16_t arg;
+};
+constexpr int kMaxHits = 160;
+constexpr int kHitsKept = 40;       // left free by the timeline's messages, for what's drawn over them
+constexpr int kDragStart = 8;       // pixels a finger moves before a touch is a drag rather than a tap
+// Touch calibration: screen x = c[0]*u + c[1]*v + c[2], y = c[3]*u + c[4]*v + c[5] for the controller's (u, v).
+const char* const kCalibFile = "/tdeck_touch";
+const int16_t kCalX[3] = {30, 290, 30};
+const int16_t kCalY[3] = {50, 50, 200};
 constexpr uint32_t kMinSaneEpoch = 1735689600;  // 2025-01-01
 constexpr unsigned long kFrameMs = 33;
 constexpr unsigned long kWakeIgnoreMs = 300;    // input right after waking the screen only wakes it
@@ -102,7 +121,7 @@ const GFXfont* const kBold = &FreeSansBold9pt7b;
 const GFXfont* const kSmall = nullptr;  // the built-in 6x8 font
 
 enum ConvKind : uint8_t { kChannel = 0, kDm = 1, kRoom = 2 };
-enum Screen : uint8_t { kTimeline = 0, kChats = 1, kContacts = 2, kDevice = 3, kConvo = 4, kPrompt = 5 };
+enum Screen : uint8_t { kTimeline = 0, kChats = 1, kContacts = 2, kDevice = 3, kConvo = 4, kPrompt = 5, kCalib = 6 };
 constexpr int kTabs = 4;
 enum PromptFor : uint8_t { kWifiName, kWifiPassword, kCommand };
 
@@ -295,7 +314,10 @@ struct UITask::State {
 
   // The timeline: which conversations it shows (indexes into convs, in `visible`), the time shown,
   // the conversation selected for writing, and its message box.
-  int tl_span = kDefaultSpan;
+  uint32_t tl_secs = kDefaultSpan;  // how much time the timeline shows
+  bool tl_follow = true;    // scroll the rows to the selected one on the next draw
+  bool tl_detail = false;   // a message opened from the timeline
+  uint32_t tl_detail_seq = 0;
   uint32_t tl_start = 0;
   bool tl_live = true;
   int tl_first = 0;         // first row on screen
@@ -307,6 +329,23 @@ struct UITask::State {
   int tl_menu_sel = 0;
   Clip* clips = nullptr;
   int16_t tl_row_h[MAX_GROUP_CHANNELS + kMaxDirect] = {};
+
+  // Touch
+  TDeckTouch touch;
+  Hit hits[kMaxHits];
+  int n_hits = 0;
+  float cal[6] = {0, 0, 0, 0, 0, 0};
+  bool touch_down = false, touch_swallow = false, touch_drag = false, touch_pinch = false;
+  int touch_x0 = 0, touch_y0 = 0;
+  TDeckTouch::Point touch_raw0 = {0, 0};
+  enum DragKind : uint8_t { kDragNone, kDragPan, kDragRows, kDragList, kDragConvo } drag = kDragNone;
+  uint32_t drag_t0 = 0;
+  int drag_v0 = 0;
+  float pinch_d0 = 1;
+  uint32_t pinch_span0 = kDefaultSpan;
+  uint32_t pinch_mid = 0;
+  int calib_step = 0;
+  TDeckTouch::Point calib_raw[3] = {};
 
   PromptFor prompt_for = kCommand;
   char prompt[64] = {0};
@@ -517,14 +556,17 @@ struct UITask::State {
     screen = kConvo;
   }
 
-  void switchTab(int dir) {
+  void goTab(int t) {
     rememberSelectedConv();
-    int t = ((int)tab + dir + kTabs) % kTabs;
     tab = screen = (Screen)t;
     filter[0] = 0;
+    tl_menu = false;
+    tl_detail = false;
     if (screen == kContacts) buildContacts();
     filterList();  // `visible` belongs to the new tab before anything acts on it
   }
+
+  void switchTab(int dir) { goTab(((int)tab + dir + kTabs) % kTabs); }
 
   int draftLimit(const Conv& c) const {
     if (c.kind == kChannel) return MAX_TEXT_LEN - (int)strlen(mesh->getNodeName()) - 2;
@@ -648,28 +690,46 @@ struct UITask::State {
   }
 
   uint32_t timelineStart(uint32_t now_s) const {
-    return tl_live ? now_s - (uint32_t)(kSpans[tl_span] * kLiveAt) : tl_start;
+    return tl_live ? now_s - (uint32_t)(tl_secs * kLiveAt) : tl_start;
   }
 
   void pan(int dir) {
     const uint32_t t = now();
-    const uint32_t span = kSpans[tl_span];
+    const uint32_t span = tl_secs;
     tl_start = timelineStart(t) + (dir < 0 ? -(int32_t)(span / 4) : (int32_t)(span / 4));
     // Back at the newest messages: follow them again.
     tl_live = dir > 0 && tl_start + (uint32_t)(span * kLiveAt) >= t;
   }
 
-  void zoom(int dir) {
-    const int next = tl_span + (dir < 0 ? -1 : 1);
-    if (next < 0 || next >= kSpanCount) return;
-    if (!tl_live) {  // keep the middle where it is
-      const uint32_t mid = tl_start + kSpans[tl_span] / 2;
-      tl_start = mid - kSpans[next] / 2;
-    }
-    tl_span = next;
+  void setSpan(uint32_t secs, uint32_t mid) {
+    secs = secs < kMinSpan ? kMinSpan : secs > kMaxSpan ? kMaxSpan : secs;
+    if (!tl_live) tl_start = mid - secs / 2;  // keep the middle where it is
+    tl_secs = secs;
   }
 
-  void selectRow(int r) {
+  // One step through kSpans.
+  void zoom(int dir) {
+    uint32_t next = tl_secs;
+    if (dir < 0) {
+      for (int i = kSpanCount - 1; i >= 0; i--) {
+        if (kSpans[i] < tl_secs) {
+          next = kSpans[i];
+          break;
+        }
+      }
+    } else {
+      for (int i = 0; i < kSpanCount; i++) {
+        if (kSpans[i] > tl_secs) {
+          next = kSpans[i];
+          break;
+        }
+      }
+    }
+    setSpan(next, tl_start + tl_secs / 2);
+  }
+
+  void selectRow(int r, bool follow = true) {
+    tl_follow = follow;
     if (visible_count == 0) return;
     if (r < 0) r = 0;
     if (r >= visible_count) r = visible_count - 1;
@@ -687,17 +747,16 @@ struct UITask::State {
       case 1: zoom(-1); break;
       case 2: zoom(1); break;
       case 3: tl_live = true; break;
-      default:
-        rememberSelectedConv();
-        tab = screen = (Screen)(item - 3);  // Chats, Contacts, Device
-        filter[0] = 0;
-        if (screen == kContacts) buildContacts();
-        filterList();
-        break;
+      default: goTab(item - 3); break;  // Chats, Contacts, Device
     }
   }
 
   void handleTimeline(int ev) {
+    if (tl_detail) {
+      tl_detail = false;
+      if (!(ev >= 0x20 && ev < 0x7F)) return;
+      replyToDetail(false);  // typing answers the message that's open
+    }
     if (tl_menu) {
       if (ev == TDeckInput::kUp) tl_menu_sel = (tl_menu_sel + kMenuItems - 1) % kMenuItems;
       else if (ev == TDeckInput::kDown) tl_menu_sel = (tl_menu_sel + 1) % kMenuItems;
@@ -738,6 +797,317 @@ struct UITask::State {
     }
   }
 
+  // ---------- touch
+
+  void addHit(int x, int y, int w, int h, uint8_t kind, int arg) {
+    if (n_hits >= kMaxHits) return;
+    hits[n_hits++] = Hit{(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, kind, (int16_t)arg};
+  }
+
+  // The last thing drawn at (x, y), allowing a few pixels around small targets.
+  const Hit* hitAt(int x, int y) const {
+    for (int pass = 0; pass < 2; pass++) {
+      const int slack = pass == 0 ? 0 : 4;
+      for (int i = n_hits - 1; i >= 0; i--) {
+        const Hit& h = hits[i];
+        if (x >= h.x - slack && x < h.x + h.w + slack && y >= h.y - slack && y < h.y + h.h + slack) return &h;
+      }
+    }
+    return nullptr;
+  }
+
+  void drawButton(Adafruit_GFX& g, int x, int y, int w, int h, const char* label, int id, bool primary = false) {
+    g.fillRoundRect(x, y, w, h, 4, primary ? kAccent : kSelected);
+    drawText(g, kSmall, x + (w - textWidth(kSmall, label)) / 2, y + h / 2 + 4, label, primary ? kBg : kText);
+    addHit(x, y, w, h, kHitButton, id);
+  }
+
+  void defaultCalibration() {
+    // The controller reports the panel upright (240 x 320); the screen is turned to landscape.
+#if DISPLAY_ROTATION == 1
+    const float c[6] = {0, 1, 0, -1, 0, H - 1};
+#else
+    const float c[6] = {0, -1, W - 1, 1, 0, 0};
+#endif
+    memcpy(cal, c, sizeof(cal));
+  }
+
+  void loadCalibration() {
+    defaultCalibration();
+#if defined(ESP32)
+    File f = SPIFFS.open(kCalibFile, "r");
+    if (!f) return;
+    char buf[160];
+    const size_t n = f.readBytes(buf, sizeof(buf) - 1);
+    f.close();
+    buf[n] = 0;
+    float c[6];
+    if (sscanf(buf, "%f %f %f %f %f %f", &c[0], &c[1], &c[2], &c[3], &c[4], &c[5]) == 6) memcpy(cal, c, sizeof(cal));
+#endif
+  }
+
+  bool saveCalibration() {
+#if defined(ESP32)
+    File f = SPIFFS.open(kCalibFile, "w");
+    if (!f) return false;
+    f.printf("%.6f %.6f %.3f %.6f %.6f %.3f\n", cal[0], cal[1], cal[2], cal[3], cal[4], cal[5]);
+    f.close();
+#endif
+    return true;
+  }
+
+  void mapPoint(const TDeckTouch::Point& p, int& x, int& y) const {
+    x = (int)lroundf(cal[0] * p.x + cal[1] * p.y + cal[2]);
+    y = (int)lroundf(cal[3] * p.x + cal[4] * p.y + cal[5]);
+  }
+
+  void startCalibration() {
+    calib_step = 0;
+    screen = kCalib;
+  }
+
+  // Three taps on known places give the map from the controller to the screen (it may be turned or mirrored).
+  void calibrationTap() {
+    calib_raw[calib_step++] = touch_raw0;
+    if (calib_step < 3) return;
+    screen = tab;
+    const float u0 = calib_raw[0].x, v0 = calib_raw[0].y, u1 = calib_raw[1].x, v1 = calib_raw[1].y,
+                u2 = calib_raw[2].x, v2 = calib_raw[2].y;
+    const float det = u0 * (v1 - v2) - v0 * (u1 - u2) + (u1 * v2 - u2 * v1);
+    if (fabsf(det) < 100) {
+      showToast("Those taps were too close together: try again", kError);
+      return;
+    }
+    float c[6];
+    for (int axis = 0; axis < 2; axis++) {
+      const int16_t* t = axis == 0 ? kCalX : kCalY;
+      const float x0 = t[0], x1 = t[1], x2 = t[2];
+      c[3 * axis + 0] = (x0 * (v1 - v2) - v0 * (x1 - x2) + (x1 * v2 - x2 * v1)) / det;
+      c[3 * axis + 1] = (u0 * (x1 - x2) - x0 * (u1 - u2) + (u1 * x2 - u2 * x1)) / det;
+      c[3 * axis + 2] = (u0 * (v1 * x2 - v2 * x1) - v0 * (u1 * x2 - u2 * x1) + x0 * (u1 * v2 - u2 * v1)) / det;
+    }
+    memcpy(cal, c, sizeof(cal));
+    showToast(saveCalibration() ? "Touch screen calibrated" : "Calibrated, but it couldn't be saved",
+              saveCalibration() ? kGood : kWarn);
+  }
+
+  // Finds a message in the history by its id.
+  const FarscapeMsg* findMessage(uint32_t seq) const {
+    FarscapeWeb& web = mesh->farscape;
+    for (int i = web.historyCount() - 1; i >= 0; i--) {
+      const FarscapeMsg* m = web.historyAt(i);
+      if (m->seq == seq) return m->kind == FarscapeMsg::DELETED ? nullptr : m;
+      if (m->seq < seq) break;
+    }
+    return nullptr;
+  }
+
+  // The timeline row of a message's conversation, or -1.
+  int rowOf(const FarscapeMsg* m) const {
+    for (int r = 0; r < visible_count; r++) {
+      if (inConv(convs[visible[r]], m)) return r;
+    }
+    return -1;
+  }
+
+  // Chooses the open message's conversation to write to; in a channel or room, starts with @[name].
+  void replyToDetail(bool open_chat) {
+    tl_detail = false;
+    const FarscapeMsg* m = findMessage(tl_detail_seq);
+    if (m == nullptr) return;
+    const int r = rowOf(m);
+    if (r < 0) return;
+    selectRow(r);
+    if (open_chat) {
+      openConv(tl_target);
+      return;
+    }
+    if (!m->out && tl_target.kind != kDm && m->name[0] != 0 && tl_draft_len == 0) {
+      char mention[48];
+      snprintf(mention, sizeof(mention), "@[%s] ", m->name);
+      const int n = (int)strlen(mention);
+      if (n < draftLimit(tl_target)) {
+        memcpy(tl_draft, mention, n + 1);
+        tl_draft_len = n;
+      }
+    }
+  }
+
+  void pressButton(int id) {
+    switch (id) {
+      case kBtnZoomIn: zoom(-1); break;
+      case kBtnZoomOut: zoom(1); break;
+      case kBtnLatest:
+        if (screen == kConvo) scroll = 0;
+        else tl_live = true;
+        break;
+      case kBtnMenu:
+        tl_menu = true;
+        tl_menu_sel = 0;
+        break;
+      case kBtnSend:
+        if (screen == kConvo) send();
+        else if (screen == kTimeline && has_tl_target && sendTo(tl_target, tl_draft, tl_draft_len)) tl_live = true;
+        break;
+      case kBtnBack: handleConvo(TDeckInput::kLeft); break;
+      case kBtnOk: finishPrompt(); break;
+      case kBtnCancel: screen = tab; break;
+      case kBtnReply: replyToDetail(false); break;
+      case kBtnOpen: replyToDetail(true); break;
+      case kBtnClose: tl_detail = false; break;
+    }
+  }
+
+  void tap(int x, int y) {
+    if (screen == kCalib) {
+      calibrationTap();
+      return;
+    }
+    const Hit* h = hitAt(x, y);
+    if (h == nullptr) return;
+    switch (h->kind) {
+      case kHitToast: toast[0] = 0; break;
+      case kHitTab: goTab(h->arg); break;
+      case kHitRow:
+        sel[tab] = h->arg;
+        if (screen != kDevice) rememberSelectedConv();
+        handleTab(TDeckInput::kClick);
+        break;
+      case kHitTlRow:
+        // Tapping the name of the row already chosen opens it; otherwise a tap chooses the row.
+        if (h->arg == sel[kTimeline] && x < kNameW && has_tl_target) openConv(tl_target);
+        else selectRow(h->arg, false);
+        break;
+      case kHitClip: {
+        const Clip& cl = clips[h->arg];
+        const FarscapeMsg* m = mesh->farscape.historyAt(cl.msg);
+        if (m == nullptr) break;
+        tl_detail_seq = m->seq;
+        tl_detail = true;
+        selectRow(cl.row, false);
+        break;
+      }
+      case kHitMenu: runMenu(h->arg); break;
+      case kHitDismiss:
+        tl_menu = false;
+        tl_detail = false;
+        break;
+      case kHitButton: pressButton(h->arg); break;
+      default: break;
+    }
+  }
+
+  void dragBegin(int x, int y, bool horizontal) {
+    (void)x;
+    drag = kDragNone;
+    if (screen == kTimeline && !tl_menu && !tl_detail && y >= kHeaderH && y < H - kTimelineBarH) {
+      if (horizontal) {
+        drag = kDragPan;
+        drag_t0 = timelineStart(now());
+      } else if (y >= kHeaderH + kRulerH) {
+        drag = kDragRows;
+        drag_v0 = tl_first;
+      }
+    } else if ((screen == kChats || screen == kContacts) && !horizontal && y >= kHeaderH && y < H - kFooterH) {
+      drag = kDragList;
+      drag_v0 = top[tab];
+    } else if (screen == kConvo && !horizontal && y >= kHeaderH) {
+      drag = kDragConvo;
+      drag_v0 = scroll;
+    }
+  }
+
+  void dragMove(int dx, int dy) {
+    switch (drag) {
+      case kDragPan:
+        tl_live = false;
+        tl_start = drag_t0 - (int32_t)((int64_t)dx * tl_secs / kLaneW);
+        break;
+      case kDragRows: {
+        // Rows follow the finger, a whole row at a time.
+        int first = drag_v0, off = -dy;
+        while (off > 0 && first < visible_count - 1 && off >= tl_row_h[first] / 2) off -= tl_row_h[first++];
+        while (off < 0 && first > 0 && -off >= tl_row_h[first - 1] / 2) off += tl_row_h[--first];
+        tl_first = first;
+        tl_follow = false;
+        break;
+      }
+      case kDragList: {
+        int t = drag_v0 - dy / (kRowH / 2) / 2;
+        const int max_top = visible_count > kListRows ? visible_count - kListRows : 0;
+        t = t < 0 ? 0 : t > max_top ? max_top : t;
+        top[tab] = t;
+        if (sel[tab] < t) sel[tab] = t;
+        if (sel[tab] > t + kListRows - 1) sel[tab] = t + kListRows - 1;
+        if (screen == kChats) rememberSelectedConv();
+        break;
+      }
+      case kDragConvo: scroll = drag_v0 + dy > 0 ? drag_v0 + dy : 0; break;
+      default: break;
+    }
+  }
+
+  void dragEnd() {
+    if (drag == kDragPan) tl_live = tl_start + (uint32_t)(tl_secs * kLiveAt) >= now();
+    drag = kDragNone;
+  }
+
+  // Called every loop with the fingers on the screen, in the controller's coordinates.
+  void handleTouch(const TDeckTouch::Point* raw, int n) {
+    if (n > 0) last_input = millis();
+    if (!touch_down) {
+      if (n == 0) return;
+      touch_down = true;
+      touch_drag = touch_pinch = false;
+      touch_swallow = !display->backlightOn();  // a touch that wakes the screen does nothing else
+      if (touch_swallow) {
+        wake();
+        return;
+      }
+      touch_raw0 = raw[0];
+      mapPoint(raw[0], touch_x0, touch_y0);
+      return;
+    }
+    if (n == 0) {
+      touch_down = false;
+      if (touch_swallow) return;
+      if (touch_drag) dragEnd();
+      else if (!touch_pinch) tap(touch_x0, touch_y0);
+      dirty = true;
+      return;
+    }
+    if (touch_swallow) return;
+    int x, y;
+    mapPoint(raw[0], x, y);
+    if (n >= 2 && screen == kTimeline && !tl_menu && !tl_detail) {
+      // Two fingers on the timeline: pinch to show more or less time, around the middle.
+      int x2, y2;
+      mapPoint(raw[1], x2, y2);
+      const float d = sqrtf((float)(x - x2) * (x - x2) + (float)(y - y2) * (y - y2)) + 1;
+      if (!touch_pinch) {
+        if (touch_drag) dragEnd();
+        touch_pinch = true;
+        pinch_d0 = d;
+        pinch_span0 = tl_secs;
+        pinch_mid = timelineStart(now()) + tl_secs / 2;
+      } else {
+        setSpan((uint32_t)(pinch_span0 * pinch_d0 / d), pinch_mid);
+      }
+      dirty = true;
+      return;
+    }
+    if (touch_pinch) return;  // until every finger is off
+    const int dx = x - touch_x0, dy = y - touch_y0;
+    if (!touch_drag && (abs(dx) > kDragStart || abs(dy) > kDragStart)) {
+      touch_drag = true;
+      dragBegin(touch_x0, touch_y0, abs(dx) > abs(dy));
+    }
+    if (touch_drag) {
+      dragMove(dx, dy);
+      dirty = true;
+    }
+  }
+
   // ---------- input
 
   void handle(int ev) {
@@ -748,6 +1118,9 @@ struct UITask::State {
       case kDevice: handleTab(ev); break;
       case kConvo: handleConvo(ev); break;
       case kPrompt: handlePrompt(ev); break;
+      case kCalib:
+        if (ev == TDeckInput::kLeft || ev == TDeckInput::kBackspace) screen = tab;
+        break;
     }
     dirty = true;
   }
@@ -783,7 +1156,8 @@ struct UITask::State {
         if (s == 0) sendAdvert(false);
         else if (s == 1) sendAdvert(true);
         else if (s == 2) startPrompt(kWifiName);
-        else startPrompt(kCommand);
+        else if (s == 3) startPrompt(kCommand);
+        else startCalibration();
       }
     } else if (screen != kDevice && ev == TDeckInput::kBackspace) {
       const size_t n = strlen(filter);
@@ -878,6 +1252,7 @@ struct UITask::State {
       const int w = textWidth(f, kNames[i]);
       drawText(g, f, x, active ? 16 : 14, kNames[i], active ? kText : kMuted);
       if (active) g.fillRect(x, kHeaderH - 3, w, 3, kAccent);
+      const int tab_x = x;
       x += w;
       if (i == kChats) {
         const int unread = totalUnread();
@@ -890,6 +1265,7 @@ struct UITask::State {
           x += bw + 3;
         }
       }
+      addHit(tab_x - 4, 0, x - tab_x + 8, kHeaderH, kHitTab, i);
       x += 8;
     }
     drawStatus(g);
@@ -955,8 +1331,9 @@ struct UITask::State {
     }
     // The span, and whether it follows the newest messages.
     char sp[12];
-    if (span < 3600) snprintf(sp, sizeof(sp), "%um", (unsigned)(span / 60));
-    else snprintf(sp, sizeof(sp), "%uh", (unsigned)(span / 3600));
+    if (span < 3600) snprintf(sp, sizeof(sp), "%um", (unsigned)((span + 30) / 60));
+    else if (span < 36000) snprintf(sp, sizeof(sp), "%.1fh", span / 3600.0f);
+    else snprintf(sp, sizeof(sp), "%uh", (unsigned)((span + 1800) / 3600));
     g.fillRect(0, y, kNameW, kRulerH, kBar);
     drawText(g, kSmall, 6, y + 10, sp, kText);
     drawText(g, kSmall, 6 + textWidth(kSmall, sp) + 6, y + 10, tl_live ? "live" : "past", tl_live ? kGood : kWarn);
@@ -968,7 +1345,7 @@ struct UITask::State {
     const int rows_top = kHeaderH + kRulerH;
     const int rows_bottom = H - kTimelineBarH;
     const uint32_t t = now();
-    const uint32_t span = kSpans[tl_span];
+    const uint32_t span = tl_secs;
     const uint32_t start = timelineStart(t);
     const uint32_t end = start + span;
     const float pps = (float)kLaneW / span;
@@ -1040,10 +1417,11 @@ struct UITask::State {
     }
     for (int r = 0; r < rows; r++) tl_row_h[r] = 4 + levels[r] * kClipH;
 
-    // Scroll the rows so the selected one is on screen.
+    // Scroll the rows so the selected one is on screen (unless a finger moved them).
     const int s = sel[kTimeline];
-    if (s < tl_first) tl_first = s;
-    for (;;) {
+    if (tl_first >= rows) tl_first = rows > 0 ? rows - 1 : 0;
+    if (tl_follow && s < tl_first) tl_first = s;
+    while (tl_follow) {
       int h = 0;
       for (int r = tl_first; r <= s && r < rows; r++) h += tl_row_h[r];
       if (h <= rows_bottom - rows_top || tl_first >= s) break;
@@ -1059,6 +1437,7 @@ struct UITask::State {
       const uint16_t colour = trackColour(c.name);
       if (r == s) g.fillRect(kLaneX, y, kLaneW, h, mix(colour, kBg, 10));
       g.drawFastHLine(0, y + h - 1, W, kBar);
+      addHit(0, y, W, (y + h < rows_bottom ? h : rows_bottom - y), kHitTlRow, r);
       y += h;
     }
     drawRuler(g, kHeaderH, start, span, pps, y < rows_bottom ? y : rows_bottom);
@@ -1082,6 +1461,9 @@ struct UITask::State {
       if (m->status == FarscapeMsg::FAILED) g.drawRect(cl.x, cy, cl.w, kClipH - 1, kError);
       // A message that started before the left edge shows its text from the edge.
       const int tx = cl.x > kLaneX ? cl.x : kLaneX;
+      if (n_hits < kMaxHits - kHitsKept && cy + kClipH <= rows_bottom) {
+        addHit(tx, cy, cl.x + cl.w - tx, kClipH - 1, kHitClip, k);
+      }
       if (cl.x + cl.w - tx - 6 >= 18) {
         clipLabel(c, m, label, sizeof(label));
         drawClipped(g, kSmall, tx + 4, cy + 8, label, cl.x + cl.w - tx - 6, kText);
@@ -1104,9 +1486,58 @@ struct UITask::State {
       drawEmpty(g, "The clock isn't set yet", "It's set from network time once Wi-Fi works");
     }
 
+    addHit(0, kHeaderH, kNameW, kRulerH, kHitButton, kBtnLatest);  // the span: back to the newest
     drawTabs(g);
     drawTimelineBar(g);
     if (tl_menu) drawTimelineMenu(g);
+    if (tl_detail) drawDetail(g);
+  }
+
+  // A message opened by tapping it: all of it, with Reply and Open.
+  void drawDetail(Adafruit_GFX& g) {
+    const FarscapeMsg* m = findMessage(tl_detail_seq);
+    if (m == nullptr) {
+      tl_detail = false;
+      return;
+    }
+    const int r = rowOf(m);
+    const Conv* c = r >= 0 ? &convs[visible[r]] : nullptr;
+    addHit(0, 0, W, H, kHitDismiss, 0);
+    screenText(m->text, text, sizeof(text));
+    const int box_w = W - 24;
+    int n = textlayout::wrap(text, box_w - 16, charWidth, (void*)kBody, lines, kMaxLines);
+    if (n > 6) n = 6;
+    const int box_h = 8 + kSmallH + kSmallH + 4 + n * kLineH + 6 + 22 + 8;
+    const int bx = 12, by = (H - box_h) / 2 + 6;
+    g.fillRoundRect(bx, by, box_w, box_h, 6, kBar);
+    g.drawRoundRect(bx, by, box_w, box_h, 6, c != nullptr ? trackColour(c->name) : kAccent);
+    addHit(bx, by, box_w, box_h, kHitBlock, 0);
+    int y = by + 8 + 8;
+    char when[24], line[96], who[40];
+    formatTime(m->ts, now(), mesh->farscape.tzMinutes(), true, when, sizeof(when));
+    snprintf(line, sizeof(line), "%s  %s", c != nullptr ? c->name : "", when);
+    drawClipped(g, kSmall, bx + 8, y, line, box_w - 16, c != nullptr ? trackColour(c->name) : kMuted);
+    y += kSmallH;
+    if (m->out) {
+      const char* st = m->status == FarscapeMsg::FAILED        ? "You, failed"
+                       : m->status == FarscapeMsg::UNCONFIRMED ? "You, not confirmed"
+                       : m->status == FarscapeMsg::DELIVERED   ? "You, delivered"
+                       : m->status == FarscapeMsg::PENDING     ? "You, sending"
+                                                               : "You";
+      drawText(g, kSmall, bx + 8, y, st, m->status == FarscapeMsg::FAILED ? kError : kAccent);
+    } else {
+      screenText(m->name[0] ? m->name : (c != nullptr ? c->name : ""), who, sizeof(who));
+      drawText(g, kSmall, bx + 8, y, who, kAccent);
+    }
+    y += 4;
+    for (int i = 0; i < n; i++) {
+      drawText(g, kBody, bx + 8, y + kAscent, &text[lines[i].start], kText, lines[i].len);
+      y += kLineH;
+    }
+    const int btn_y = by + box_h - 8 - 22;
+    drawButton(g, bx + 8, btn_y, 70, 22, "Reply", kBtnReply, true);
+    drawButton(g, bx + 84, btn_y, 90, 22, "Open chat", kBtnOpen);
+    drawButton(g, bx + box_w - 8 - 60, btn_y, 60, 22, "Close", kBtnClose);
   }
 
   void drawTimelineBar(Adafruit_GFX& g) {
@@ -1119,9 +1550,18 @@ struct UITask::State {
     }
     const uint16_t colour = trackColour(tl_target.name);
     if (tl_draft_len == 0) {
-      int x = drawText(g, kSmall, 8, top_y + 10, "To ", kMuted);
-      drawClipped(g, kSmall, x, top_y + 10, tl_target.name, W - 16 - x, colour);
-      drawText(g, kSmall, 8, top_y + 21, "Type to write  Click: menu  <>: time  +/-: zoom", kMuted);
+      // Buttons on the right: zoom out, zoom in, back to the newest, the menu.
+      int bx = W - 4 - 38;
+      drawButton(g, bx, top_y + 3, 38, 20, "Menu", kBtnMenu);
+      bx -= 3 + 32;
+      drawButton(g, bx, top_y + 3, 32, 20, "Now", kBtnLatest, tl_live);
+      bx -= 3 + 24;
+      drawButton(g, bx, top_y + 3, 24, 20, "+", kBtnZoomIn);
+      bx -= 3 + 24;
+      drawButton(g, bx, top_y + 3, 24, 20, "-", kBtnZoomOut);
+      int x = drawText(g, kSmall, 8, top_y + 11, "To ", kMuted);
+      drawClipped(g, kSmall, x, top_y + 11, tl_target.name, bx - 6 - x, colour);
+      drawClipped(g, kSmall, 8, top_y + 22, "Type, or tap a message", bx - 14, kMuted);
       return;
     }
     char name[16];
@@ -1131,7 +1571,8 @@ struct UITask::State {
     char left[8];
     const int remaining = draftLimit(tl_target) - tl_draft_len;
     snprintf(left, sizeof(left), "%d", remaining);
-    const int right = W - 8 - textWidth(kSmall, left);
+    drawButton(g, W - 4 - 44, top_y + 3, 44, 20, "Send", kBtnSend, true);
+    const int right = W - 4 - 44 - 6 - textWidth(kSmall, left);
     drawText(g, kSmall, right, top_y + 16, left, remaining < 10 ? kWarn : kMuted);
     // The end of the message, as much as fits.
     const char* shown = tl_draft;
@@ -1150,10 +1591,13 @@ struct UITask::State {
     const int row_h = 20;
     const int w = 200, h = kMenuItems * row_h + 8;
     const int x = (W - w) / 2, y = (H - h) / 2 + 4;
+    addHit(0, 0, W, H, kHitDismiss, 0);
     g.fillRoundRect(x, y, w, h, 6, kBar);
     g.drawRoundRect(x, y, w, h, 6, kAccent);
+    addHit(x, y, w, h, kHitBlock, 0);
     for (int i = 0; i < kMenuItems; i++) {
       const int ry = y + 4 + i * row_h;
+      addHit(x, ry, w, row_h, kHitMenu, i);
       if (i == tl_menu_sel) g.fillRect(x + 3, ry, w - 6, row_h, kSelected);
       if (i == 4) g.drawFastHLine(x + 8, ry, w - 16, kSelected);
       drawClipped(g, kBody, x + 10, ry + 15, items[i], w - 20, kText);
@@ -1173,6 +1617,7 @@ struct UITask::State {
       const Conv& c = convs[visible[vi]];
       const int y = kHeaderH + r * kRowH;
       if (vi == sel[kChats]) g.fillRect(0, y, W, kRowH, kSelected);
+      addHit(0, y, W, kRowH, kHitRow, vi);
       char when[16];
       formatTime(c.last_ts, t, tz, false, when, sizeof(when));
       if (c.last_seq == 0) when[0] = 0;
@@ -1194,7 +1639,7 @@ struct UITask::State {
       g.drawFastHLine(8, y + kRowH - 1, W - 16, kBar);
     }
     drawTabs(g);
-    drawFooter(g, "Ball: choose  Click: open  < >: tabs  Type: search");
+    drawFooter(g, "Tap or click to open  < >: tabs  Type: search");
   }
 
   void drawContacts(Adafruit_GFX& g) {
@@ -1210,6 +1655,7 @@ struct UITask::State {
       const ContactRow& c = contacts[visible[vi]];
       const int y = kHeaderH + r * kRowH;
       if (vi == sel[kContacts]) g.fillRect(0, y, W, kRowH, kSelected);
+      addHit(0, y, W, kRowH, kHitRow, vi);
       drawClipped(g, kBold, 8, y + 16, c.name, W - 16, kText);
       char line[64];
       char heard[24] = "";
@@ -1225,7 +1671,7 @@ struct UITask::State {
       g.drawFastHLine(8, y + kRowH - 1, W - 16, kBar);
     }
     drawTabs(g);
-    drawFooter(g, "Ball: choose  Click: chat  < >: tabs  Type: search");
+    drawFooter(g, "Tap or click to message  < >: tabs  Type: search");
   }
 
   void drawInfo(Adafruit_GFX& g, int y, const char* label, const char* value, uint16_t color) {
@@ -1270,21 +1716,23 @@ struct UITask::State {
     }
 
     static const char* const kActions[kDeviceActions] = {"Send advert (nearby)", "Send advert (whole mesh)",
-                                                         "Wi-Fi network", "Run a command"};
-    const int top_y = kHeaderH + 96;
+                                                         "Wi-Fi network", "Run a command",
+                                                         "Calibrate the touch screen"};
+    const int top_y = H - kFooterH - kDeviceActions * kDeviceRowH;
     for (int i = 0; i < kDeviceActions; i++) {
-      const int ry = top_y + i * 26;
-      if (i == sel[kDevice]) g.fillRect(0, ry, W, 26, kSelected);
-      drawText(g, kBody, 12, ry + 18, kActions[i], kText);
+      const int ry = top_y + i * kDeviceRowH;
+      if (i == sel[kDevice]) g.fillRect(0, ry, W, kDeviceRowH, kSelected);
+      addHit(0, ry, W, kDeviceRowH, kHitRow, i);
+      drawText(g, kBody, 12, ry + 16, kActions[i], kText);
       if (i == 2) {
         screenText(net.getWifiSSID()[0] ? net.getWifiSSID() : "not set", s, sizeof(s));
         char clipped[24];
         StrHelper::strncpy(clipped, s, sizeof(clipped));
-        drawRight(g, kSmall, W - 10, ry + 16, clipped, kMuted);
+        drawRight(g, kSmall, W - 10, ry + 14, clipped, kMuted);
       }
     }
     drawTabs(g);
-    drawFooter(g, "Ball: choose  Click: run  < >: tabs");
+    drawFooter(g, "Tap, or roll and click  < >: tabs");
   }
 
   // Lays out one message into text/lines. Returns its bubble's size.
@@ -1390,12 +1838,13 @@ struct UITask::State {
     if (scroll > 0) {
       g.fillRoundRect(W - 62, area_bottom - 16, 56, 13, 6, kAccent);
       drawText(g, kSmall, W - 58, area_bottom - 6, "> latest", kBg);
+      addHit(W - 62, area_bottom - 16, 56, 13, kHitButton, kBtnLatest);
     }
   }
 
   void drawConvo(Adafruit_GFX& g) {
     // The message box: as many lines as the draft needs, up to kDraftLines.
-    const int counter_w = 26;
+    const int counter_w = 26 + 50;  // the bytes left, and Send
     const int box_text_w = W - 2 * 8 - counter_w;
     textlayout::Line draft_lines[16];
     int n = textlayout::wrap(draft, box_text_w, charWidth, (void*)kBody, draft_lines, 16);
@@ -1413,6 +1862,7 @@ struct UITask::State {
     x = drawClipped(g, kBold, x + 6, 16, open.name, W - 150, kText);
     drawText(g, kSmall, x + 6, 15, kind, kMuted);
     drawStatus(g);
+    addHit(0, 0, 150, kHeaderH, kHitButton, kBtnBack);
 
     // Message box
     g.fillRect(0, box_top, W, box_h, kBar);
@@ -1436,7 +1886,8 @@ struct UITask::State {
     char left[8];
     const int remaining = draftLimit() - draft_len;
     snprintf(left, sizeof(left), "%d", remaining);
-    drawRight(g, kSmall, W - 6, box_top + 14, left, remaining < 10 ? kWarn : kMuted);
+    drawRight(g, kSmall, W - 56, box_top + 14, left, remaining < 10 ? kWarn : kMuted);
+    if (draft_len > 0) drawButton(g, W - 50, box_top + 3, 44, 19, "Send", kBtnSend, true);
   }
 
   void drawPrompt(Adafruit_GFX& g) {
@@ -1467,7 +1918,22 @@ struct UITask::State {
     while (textWidth(kBody, shown) > W - 30 && *shown != 0) shown++;
     const int cx = drawText(g, kBody, 12, box_y + 5 + kAscent, shown, kText);
     g.fillRect(cx + 1, box_y + 7, 2, kLineH - 4, kAccent);
+    drawButton(g, W - 6 - 80, box_y + kLineH + 20, 80, 24, "OK", kBtnOk, true);
+    drawButton(g, W - 6 - 80 - 8 - 80, box_y + kLineH + 20, 80, 24, "Cancel", kBtnCancel);
     drawText(g, kSmall, 8, H - 2, "Enter: OK   Backspace on empty, or <: cancel", kMuted);
+  }
+
+  void drawCalibration(Adafruit_GFX& g) {
+    g.fillRect(0, 0, W, kHeaderH, kBar);
+    drawText(g, kBold, 8, 16, "Calibrate the touch screen", kText);
+    char line[48];
+    snprintf(line, sizeof(line), "Tap the middle of the cross (%d of 3)", calib_step + 1);
+    drawCentered(g, kSmall, 125, line, kText);
+    drawCentered(g, kSmall, 140, "Roll the trackball left to cancel", kMuted);
+    const int x = kCalX[calib_step], y = kCalY[calib_step];
+    g.drawFastHLine(x - 10, y, 21, kAccent);
+    g.drawFastVLine(x, y - 10, 21, kAccent);
+    g.drawCircle(x, y, 5, kAccent);
   }
 
   void drawToast(Adafruit_GFX& g) {
@@ -1482,10 +1948,12 @@ struct UITask::State {
     for (int i = 0; i < n; i++) {
       drawText(g, kSmall, 18, y + 5 + 8 + i * kSmallH, &toast[tl[i].start], toast_color, tl[i].len);
     }
+    addHit(10, y, W - 20, h, kHitToast, 0);  // tap to dismiss
   }
 
   void render() {
     Adafruit_GFX& g = display->gfx();
+    n_hits = 0;
     g.fillScreen(kBg);
     g.setTextWrap(false);
     switch (screen) {
@@ -1495,6 +1963,7 @@ struct UITask::State {
       case kDevice: drawDevice(g); break;
       case kConvo: drawConvo(g); break;
       case kPrompt: drawPrompt(g); break;
+      case kCalib: drawCalibration(g); break;
     }
     drawToast(g);
     display->flush();
@@ -1511,7 +1980,7 @@ struct UITask::State {
     sig = sig * 31 + (net.isWifiConnected() ? 1 : 0) + (net.isSetupApActive() ? 2 : 0);
     sig = sig * 31 + mesh->farscape.latestRev();
     sig = sig * 31 + mesh->getNumContacts();
-    if (screen == kTimeline && tl_live) sig = sig * 31 + t / (kSpans[tl_span] / kLaneW + 1);  // follow the clock
+    if (screen == kTimeline && tl_live) sig = sig * 31 + t / (tl_secs / kLaneW + 1);  // follow the clock
     return sig;
   }
 };
@@ -1553,6 +2022,8 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
     return;
   }
   s->input.begin(Wire);
+  s->touch.begin(Wire);
+  s->loadCalibration();
   s->last_input = millis();
   s->battery_mv = _board->getBattMilliVolts();
   s->next_battery = millis() + 10000;
@@ -1616,6 +2087,10 @@ void UITask::loop() {
     s.last_input = millis();
     if ((long)(millis() - s.ignore_until) < 0) continue;
     s.handle(ev);
+  }
+  {
+    TDeckTouch::Point raw[2];
+    s.handleTouch(raw, s.touch.read(raw, 2));
   }
 
   if (_display->backlightOn() && now_ms - s.last_input > TDECK_SCREEN_TIMEOUT_MS) {

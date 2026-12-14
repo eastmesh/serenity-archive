@@ -16,6 +16,7 @@
 
 #include "TDeckDisplay.h"
 #include "TDeckInput.h"
+#include "TDeckTouch.h"
 
 class UITask : public AbstractUITask {
 public:

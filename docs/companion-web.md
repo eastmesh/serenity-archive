@@ -155,7 +155,7 @@ The device's clock is set from network time while it's on your Wi-Fi. On the set
 
 ## Chat on the T-Deck
 
-The `LilyGo_TDeck_keyboard_companion_radio_web` build lets you chat on the T-Deck itself, with its keyboard and trackball, without a phone or browser. It uses the same message history, contacts and channels as the web page, which works alongside it: a message sent from either shows up on both.
+The `LilyGo_TDeck_keyboard_companion_radio_web` build lets you chat on the T-Deck itself, with its touch screen, keyboard and trackball, without a phone or browser. It uses the same message history, contacts and channels as the web page, which works alongside it: a message sent from either shows up on both.
 
 The screen has four tabs along the top, **Timeline**, **Chats**, **Contacts** and **Device**, with the clock, battery and Wi-Fi state on the right. It starts on the Timeline.
 
@@ -165,15 +165,17 @@ The screen has four tabs along the top, **Timeline**, **Chats**, **Contacts** an
     - Type to write to the selected row, and press Enter (or the trackball) to send. The box at the bottom shows who it goes to and how many bytes are left.
     - With nothing typed, the trackball (or Enter) opens a menu: open the selected conversation to read its messages in full, zoom in or out, go back to the newest, or go to another tab.
     - Messages that would overlap stack below each other, up to four deep. A dot by a name means it has unread messages.
-- Elsewhere, roll the trackball left or right to change tab (left from Chats goes back to the Timeline), up or down to move through a list, and press it (or Enter) to open what's selected.
+    - **By touch:** tap a row to choose it, and tap the name of the chosen row to open its conversation. Tap a message to read it in full, with **Reply** (which starts a message to that row, addressed to the sender in a channel or room), **Open chat** and **Close**. Drag sideways to move through time, up or down to scroll the rows, and pinch to zoom. The buttons at the bottom zoom out (**-**) and in (**+**), go back to the newest (**Now**) and open the menu; while you're typing, a **Send** button takes their place.
+- Elsewhere, tap a tab to go to it and tap anything in a list to open it, or roll the trackball left or right to change tab (left from Chats goes back to the Timeline), up or down to move through a list, and press it (or Enter) to open what's selected.
 - **Chats** lists every channel and each direct conversation or room server in the history, newest first, with the last message and an unread count. The Chats tab shows the total unread.
 - **Contacts** lists the companions and room servers the radio knows, most recently heard first, with their route and when they were last heard. Opening one starts a direct conversation.
-- In either list, typing searches by name; Backspace removes letters from the search.
-- In a conversation, type and press Enter (or the trackball) to send. The number by the message box is how many bytes are left. Roll up to read earlier messages and right to jump back to the newest; roll left, or press Backspace with the box empty, to go back. Your direct messages show **sending**, **delivered**, **not confirmed** or **failed**.
-- **Device** shows the device name, the web page's address (or the setup network to join), Wi-Fi, radio settings, battery and counts. From there you can send an advert to nearby nodes or across the mesh, set up Wi-Fi (network name, then password; an empty name forgets the network) and run any [CLI](#cli) command, such as `get wifi.status` or `reboot`.
-- New messages light the screen and show for a few seconds at the bottom (not on the Timeline while it follows the newest messages, where they appear in their row). The screen goes dark after a minute without a key; any key or trackball move wakes it without acting on it.
+- In either list, typing searches by name; Backspace removes letters from the search. Drag the list to scroll it.
+- In a conversation, type and press Enter (or the trackball) to send. The number by the message box is how many bytes are left. Roll up to read earlier messages and right to jump back to the newest; roll left, or press Backspace with the box empty, to go back. Drag the messages to scroll, tap **Send** to send and the arrow at the top left to go back. Your direct messages show **sending**, **delivered**, **not confirmed** or **failed**.
+- **Device** shows the device name, the web page's address (or the setup network to join), Wi-Fi, radio settings, battery and counts. From there you can send an advert to nearby nodes or across the mesh, set up Wi-Fi (network name, then password; an empty name forgets the network) run any [CLI](#cli) command, such as `get wifi.status` or `reboot`, and calibrate the touch screen.
+- New messages light the screen and show for a few seconds at the bottom (not on the Timeline while it follows the newest messages, where they appear in their row). Tap one to dismiss it. The screen goes dark after a minute without a key or touch; any key, touch or trackball move wakes it without acting on it.
 - The screen's fonts only have plain letters, digits and punctuation. Accented letters are shown without their accents, and emoji and other scripts show as a small box. Typing is limited to what the keyboard gives (Alt and Sym for digits and symbols).
-- The touch screen isn't used, and there's no sound. Unread counts start again when the device restarts, as the history does.
+- If taps land in the wrong place (or the screen is the other way round), choose **Device**, then **Calibrate the touch screen** with the trackball, and tap the middle of each of the three crosses. The result is kept on the device. Touch hasn't been tried on hardware yet, so this is the fix if it's off.
+- There's no sound. Unread counts start again when the device restarts, as the history does.
 
 ## MeshCore apps
 
