@@ -17,6 +17,11 @@ constexpr unsigned long kDebounceMs = 30;
 // Pressing the ball can roll it a little: movement this soon after a press or release is ignored.
 constexpr unsigned long kClickSettleMs = 150;
 constexpr int kMaxRowsWaiting = 6;
+constexpr unsigned long kHoldMs = 550;  // the trackball held this long is a hold, not a click
+// Rows from a quick roll are handed out spaced in time rather than all at once, so the list slides a row or
+// two a frame instead of jumping: this far apart, closer when more are waiting.
+constexpr unsigned long kRowGapMs = 28;
+constexpr unsigned long kRowGapBusyMs = 14;
 
 trackball::Config ballConfig(int speed) {
   // Slow needs more roll for each move, fast less.
@@ -70,6 +75,14 @@ int TDeckInput::readKeyboard() {
   return kNone;
 }
 
+bool TDeckInput::setKeyboardLight(uint8_t level) {
+  if (_wire == nullptr) return false;
+  _wire->beginTransmission((uint8_t)TDECK_KEYBOARD_ADDR);
+  _wire->write((uint8_t)0x01);  // LILYGO_KB_BRIGHTNESS_CMD
+  _wire->write(level);
+  return _wire->endTransmission() == 0;
+}
+
 void TDeckInput::setBallSpeed(int level) {
   if (level == _ball_speed) return;
   _ball_speed = level;
@@ -95,12 +108,18 @@ int TDeckInput::read() {
     _click_changed = millis();
     _ball.reset();
     _rows = 0;
-    if (down) return kClick;
+    if (down) _hold_sent = false;
+    else if (!_hold_sent) return kClick;
+  }
+  if (_click_down && !_hold_sent && millis() - _click_changed >= kHoldMs) {
+    _hold_sent = true;
+    return kHold;
   }
   pumpBall();
-  if (_rows != 0) {
+  if (_rows != 0 && (long)(millis() - _next_row_ms) >= 0) {
     const int dir = _rows > 0 ? 1 : -1;
     _rows -= dir;
+    _next_row_ms = millis() + (_rows * dir >= 3 ? kRowGapBusyMs : kRowGapMs);
     return dir > 0 ? kDown : kUp;
   }
   const int tab = _ball.takeTab();

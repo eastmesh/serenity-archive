@@ -81,6 +81,7 @@ constexpr int kRulerH = 14;
 constexpr int kMaxLevels = 4;       // messages that would overlap stack this many deep
 constexpr int kMaxClips = 400;
 constexpr int kTimelineBarH = 26;   // the message box under the timeline
+constexpr float kUnlockPx = 14;     // rolled back this far, the timeline stops following now
 constexpr float kLiveAt = 0.85f;    // where "now" sits while following the newest messages
 const uint32_t kSpans[] = {60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400};
 constexpr int kSpanCount = sizeof(kSpans) / sizeof(kSpans[0]);
@@ -88,11 +89,12 @@ constexpr uint32_t kMinSpan = 60, kMaxSpan = 86400, kDefaultSpan = 3600;
 
 // Touch: what a tap at a place on the screen does, recorded while drawing.
 enum HitKind : uint8_t {
-  kHitTab, kHitRow, kHitTlRow, kHitClip, kHitButton, kHitMenu, kHitDismiss, kHitBlock, kHitToast, kHitSetting, kHitPreset
+  kHitTab, kHitRow, kHitTlRow, kHitClip, kHitButton, kHitMenu, kHitDismiss, kHitBlock, kHitToast, kHitSetting, kHitPreset,
+  kHitQuick, kHitQuickClose
 };
 enum Button : int16_t {
   kBtnZoomIn, kBtnZoomOut, kBtnLatest, kBtnMenu, kBtnSend, kBtnBack, kBtnOk, kBtnCancel, kBtnReply, kBtnOpen, kBtnClose,
-  kBtnPrev, kBtnNext, kBtnWrite, kBtnWriteClose
+  kBtnPrev, kBtnNext, kBtnWrite, kBtnWriteClose, kBtnQuick
 };
 struct Hit {
   int16_t x, y, w, h;
@@ -152,10 +154,21 @@ const char* const kTimeoutNames[] = {"30 seconds", "1 minute", "2 minutes", "5 m
 constexpr int kTimeoutCount = sizeof(kTimeouts) / sizeof(kTimeouts[0]);
 const char* const kBallNames[] = {"Slow", "Normal", "Fast"};
 constexpr int kBallCount = 3;
+// Brightness in eight steps of the backlight's sixteen levels.
+constexpr int kBrightSteps = 8;
+int brightLevel(int step) { return (step + 1) * TDeckDisplay::kBrightnessLevels / kBrightSteps; }
+const char* const kKeyLightNames[] = {"Off", "Low", "Medium", "High"};
+const uint8_t kKeyLight[] = {0, 40, 120, 255};
+constexpr int kKeyLightCount = 4;
 enum SettingRow : uint8_t {
-  kSetRadio, kSetText, kSetTimeout, kSetWake, kSetPopups, kSetBall, kSetTouch, kSetCalib, kSetReset, kSettingRows
+  kSetRadio, kSetText, kSetBright, kSetKeys, kSetTimeout, kSetWake, kSetPopups, kSetClock, kSetZone, kSetTime,
+  kSetBall, kSetTouch, kSetCalib, kSetReset, kSettingRows
 };
 constexpr int kSettingRowH = 22;
+constexpr int kSettingVisible = (H - kHeaderH - 2 - kFooterH) / kSettingRowH;
+// Quick settings (hold the trackball, or tap the clock and battery): brightness, keyboard light, screen off.
+enum QuickRow : uint8_t { kQuickBright, kQuickKeys, kQuickOff, kQuickSettings, kQuickRows };
+constexpr int kQuickRowH = 30;
 constexpr int kPresetRowH = 26;
 constexpr int kPresetRows = (H - kHeaderH - kFooterH) / kPresetRowH;
 
@@ -166,6 +179,9 @@ struct Options {
   uint8_t popups = 1;   // and show at the bottom
   uint8_t ball = 1;
   uint8_t touch = 1;
+  uint8_t bright = 7;   // kBrightSteps - 1: full
+  uint8_t keys = 0;     // keyboard light off, as the keyboard starts
+  uint8_t clock12 = 0;
 };
 
 uint8_t defaultTimeout() {
@@ -185,7 +201,7 @@ enum Screen : uint8_t {
   kTimeline = 0, kChats = 1, kContacts = 2, kDevice = 3, kConvo = 4, kPrompt = 5, kCalib = 6, kSettings = 7, kPresets = 8
 };
 constexpr int kTabs = 4;
-enum PromptFor : uint8_t { kWifiName, kWifiPassword, kCommand };
+enum PromptFor : uint8_t { kWifiName, kWifiPassword, kCommand, kTimeZone, kDateTime };
 
 struct Conv {
   uint8_t kind;
@@ -305,6 +321,37 @@ bool containsNoCase(const char* hay, const char* needle) {
   return false;
 }
 
+// Settings, Clock: 12-hour times ("9:05pm") rather than 24-hour ("21:05").
+bool g_clock12 = false;
+
+void formatHM(int hour, int minute, char* out, size_t n) {
+  if (g_clock12) snprintf(out, n, "%d:%02d%s", (hour + 11) % 12 + 1, minute, hour < 12 ? "am" : "pm");
+  else snprintf(out, n, "%02d:%02d", hour, minute);
+}
+
+// Seconds since 1970 for a date and time in a time zone (minutes east of UTC).
+uint32_t toEpoch(int year, int month, int day, int hour, int minute, int tz) {
+  // days from civil (Howard Hinnant's algorithm)
+  year -= month <= 2;
+  const int era = (year >= 0 ? year : year - 399) / 400;
+  const unsigned yoe = (unsigned)(year - era * 400);
+  const unsigned doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  const int64_t days = (int64_t)era * 146097 + (int64_t)doe - 719468;
+  return (uint32_t)(days * 86400 + hour * 3600 + minute * 60 - (int64_t)tz * 60);
+}
+
+// "UTC", "UTC+10", "UTC-3:30"
+void formatZone(int minutes, char* out, size_t n) {
+  if (minutes == 0) {
+    snprintf(out, n, "UTC");
+    return;
+  }
+  const int a = minutes < 0 ? -minutes : minutes;
+  if (a % 60 == 0) snprintf(out, n, "UTC%c%d", minutes < 0 ? '-' : '+', a / 60);
+  else snprintf(out, n, "UTC%c%d:%02d", minutes < 0 ? '-' : '+', a / 60, a % 60);
+}
+
 // "12:34" today, "Mon" (or "Mon 12:34") this week, else "3 Dec".
 void formatTime(uint32_t t, uint32_t now, int tz, bool with_time, char* out, size_t n) {
   static const char* const kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
@@ -316,13 +363,15 @@ void formatTime(uint32_t t, uint32_t now, int tz, bool with_time, char* out, siz
   }
   const eink::Civil c = eink::civil(t, tz);
   const eink::Civil today = eink::civil(now, tz);
+  char hm[12];
+  formatHM(c.hour, c.minute, hm, sizeof(hm));
   if (now < kMinSaneEpoch || (c.year == today.year && c.month == today.month && c.day == today.day)) {
-    snprintf(out, n, "%02d:%02d", c.hour, c.minute);
+    snprintf(out, n, "%s", hm);
   } else if (t + 6 * 86400UL > now && t < now) {
-    if (with_time) snprintf(out, n, "%s %02d:%02d", kDays[c.weekday], c.hour, c.minute);
+    if (with_time) snprintf(out, n, "%s %s", kDays[c.weekday], hm);
     else snprintf(out, n, "%s", kDays[c.weekday]);
   } else {
-    if (with_time) snprintf(out, n, "%d %s %02d:%02d", c.day, kMonths[c.month - 1], c.hour, c.minute);
+    if (with_time) snprintf(out, n, "%d %s %s", c.day, kMonths[c.month - 1], hm);
     else snprintf(out, n, "%d %s", c.day, kMonths[c.month - 1]);
   }
 }
@@ -366,6 +415,7 @@ struct UITask::State {
   unsigned long next_status = 0;
   unsigned long next_battery = 0;
   unsigned long contacts_built = 0;
+  int contacts_total = -1;  // the radio's contact count when the list was built
   uint32_t status_sig = 0;
   uint16_t battery_mv = 0;
 
@@ -399,8 +449,11 @@ struct UITask::State {
   uint32_t tl_secs = kDefaultSpan;  // how much time the timeline shows
   bool tl_follow = true;    // scroll the rows to the selected one on the next draw
   Options opt;
-  int settings_sel = 0;
+  int settings_sel = 0, settings_top = 0;
   bool reset_armed = false;  // Reset settings asks for a second click
+  bool quick = false;        // the quick settings panel is open
+  int quick_sel = 0;
+  Screen prompt_from = kDevice;  // where a prompt goes back to
   int preset_sel = 0, preset_top = 0;
   int preset_armed = -1;     // a preset asks for a second click before the radio changes
   Screen calib_from = kDevice;
@@ -418,6 +471,7 @@ struct UITask::State {
   uint32_t tl_start = 0;
   bool tl_live = true;
   float tl_pan_frac = 0;    // seconds of trackball panning not yet applied to tl_start
+  float tl_unlock_px = 0;   // while live, how far the ball has rolled back: a nudge doesn't leave now
   int tl_first = 0;         // first row on screen
   Conv tl_target = {};
   bool has_tl_target = false;
@@ -436,7 +490,9 @@ struct UITask::State {
   bool touch_down = false, touch_swallow = false, touch_drag = false, touch_pinch = false;
   int touch_x0 = 0, touch_y0 = 0;
   TDeckTouch::Point touch_raw0 = {0, 0};
-  enum DragKind : uint8_t { kDragNone, kDragPan, kDragRows, kDragList, kDragConvo, kDragSwipe, kDragPresets } drag = kDragNone;
+  enum DragKind : uint8_t {
+    kDragNone, kDragPan, kDragRows, kDragList, kDragConvo, kDragSwipe, kDragPresets, kDragSettings
+  } drag = kDragNone;
   uint32_t drag_t0 = 0;
   int drag_v0 = 0;
   float pinch_d0 = 1;
@@ -460,12 +516,21 @@ struct UITask::State {
 
   // ---------- read marks
 
+  // Messages kept from before the device restarted count as read: read marks aren't kept.
   uint32_t readMark(const Conv& c) const {
-    if (c.kind == kChannel) return c.channel < MAX_GROUP_CHANNELS ? channel_read[c.channel] : 0;
-    for (int i = 0; i < kMaxReadMarks; i++) {
-      if (dm_read[i].seq != 0 && memcmp(dm_read[i].key, c.key, sizeof(dm_read[i].key)) == 0) return dm_read[i].seq;
+    const uint32_t floor = mesh->farscape.savedSeq();
+    uint32_t seq = 0;
+    if (c.kind == kChannel) {
+      seq = c.channel < MAX_GROUP_CHANNELS ? channel_read[c.channel] : 0;
+    } else {
+      for (int i = 0; i < kMaxReadMarks; i++) {
+        if (dm_read[i].seq != 0 && memcmp(dm_read[i].key, c.key, sizeof(dm_read[i].key)) == 0) {
+          seq = dm_read[i].seq;
+          break;
+        }
+      }
     }
-    return 0;
+    return seq > floor ? seq : floor;
   }
 
   void markRead(const Conv& c, uint32_t seq) {
@@ -582,6 +647,7 @@ struct UITask::State {
     qsort(contacts, n, sizeof(ContactRow), compareContacts);
     contact_count = n;
     contacts_built = millis();
+    contacts_total = total;
   }
 
   int totalUnread() const {
@@ -639,8 +705,16 @@ struct UITask::State {
     last_input = millis();
     if (!display->backlightOn()) {
       display->setBacklight(true);
+      input.setKeyboardLight(kKeyLight[opt.keys]);
+      display->invalidate();  // send the whole screen again, in case the panel lost anything while dark
       dirty = true;
     }
+  }
+
+  // The screen and the keyboard's light go off; any key, click or touch brings them back.
+  void sleepScreen() {
+    display->setBacklight(false);
+    input.setKeyboardLight(0);
   }
 
   void openConv(const Conv& c) {
@@ -712,24 +786,58 @@ struct UITask::State {
   }
 
   void startPrompt(PromptFor what) {
+    if (screen != kPrompt) prompt_from = screen;
     prompt_for = what;
     prompt_len = 0;
     prompt[0] = 0;
     if (what == kWifiName) {
       StrHelper::strncpy(prompt, mesh->farscape.network().getWifiSSID(), sizeof(prompt));
-      prompt_len = strlen(prompt);
+    } else if (what == kTimeZone) {
+      formatZone(mesh->farscape.tzMinutes(), prompt, sizeof(prompt));
+      memmove(prompt, prompt + 3, strlen(prompt + 3) + 1);  // without "UTC"
+      if (prompt[0] == 0) StrHelper::strncpy(prompt, "+0", sizeof(prompt));
+    } else if (what == kDateTime && now() >= kMinSaneEpoch) {
+      const eink::Civil c = eink::civil(now(), mesh->farscape.tzMinutes());
+      snprintf(prompt, sizeof(prompt), "%04d-%02d-%02d %02d:%02d", c.year, c.month, c.day, c.hour, c.minute);
     }
+    prompt_len = strlen(prompt);
     screen = kPrompt;
   }
 
+  // Settings, Time zone and Date and time.
+  void finishClockPrompt() {
+    if (prompt_for == kTimeZone) {
+      char cmd[48], reply[96];
+      snprintf(cmd, sizeof(cmd), "set web.tz %s", prompt);
+      mesh->farscape.handleCommand(cmd, reply, sizeof(reply));
+      showToast(strncmp(reply, "OK", 2) == 0 ? "Time zone set" : reply, strncmp(reply, "OK", 2) == 0 ? kGood : kError,
+                2500);
+    } else {
+      int y, mo, d, h, mi;
+      if (sscanf(prompt, "%d-%d-%d %d:%d", &y, &mo, &d, &h, &mi) != 5 || y < 2025 || y > 2099 || mo < 1 || mo > 12 ||
+          d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59) {
+        showToast("Use the form 2026-12-14 09:30", kError, 3000);
+        return;  // stay in the prompt to fix it
+      }
+      mesh->getRTCClock()->setCurrentTime(toEpoch(y, mo, d, h, mi, mesh->farscape.tzMinutes()));
+      showToast(mesh->farscape.network().hasTimeSync() ? "Clock set (network time will correct it)" : "Clock set",
+                kGood, 2500);
+    }
+    screen = prompt_from;
+  }
+
   void finishPrompt() {
+    if (prompt_for == kTimeZone || prompt_for == kDateTime) {
+      finishClockPrompt();
+      return;
+    }
     NetworkService& net = mesh->farscape.network();
     if (prompt_for == kWifiName) {
       if (prompt_len == 0) {
         net.setWifiSSID("");
         net.setWifiPassword("");
         showToast("Wi-Fi forgotten", kText);
-        screen = tab;
+        screen = prompt_from;
         return;
       }
       StrHelper::strncpy(wifi_name, prompt, sizeof(wifi_name));
@@ -742,7 +850,7 @@ struct UITask::State {
       char msg[64];
       snprintf(msg, sizeof(msg), "Connecting to %s...", wifi_name);
       showToast(msg, kText);
-      screen = tab;
+      screen = prompt_from;
       return;
     }
     if (prompt_len > 0) {
@@ -750,7 +858,7 @@ struct UITask::State {
       mesh->runCli(prompt, reply, sizeof(reply));
       showToast(reply[0] != 0 ? reply : "OK", kText, 6000);
     }
-    screen = tab;
+    screen = prompt_from;
   }
 
   // ---------- timeline
@@ -787,6 +895,14 @@ struct UITask::State {
     }
   }
 
+  // Back to now, following the clock (Now, the ruler's "now", Newest).
+  void goLive() {
+    tl_live = true;
+    tl_pan_frac = 0;
+    tl_unlock_px = 0;
+    input.stopBall();  // a glide still going would take it straight back off
+  }
+
   uint32_t timelineStart(uint32_t now_s) const {
     return tl_live ? now_s - (uint32_t)(tl_secs * kLiveAt) : tl_start;
   }
@@ -802,9 +918,17 @@ struct UITask::State {
   // Smooth panning from the trackball: rolled right (positive) moves forward in time.
   void panBy(float px) {
     const uint32_t t = now();
-    if (tl_live && px >= 0) {
+    if (tl_live) {
+      // Locked to now: forward does nothing, and only a deliberate roll back leaves it.
       tl_pan_frac = 0;
-      return;  // already showing the newest
+      if (px >= 0) {
+        tl_unlock_px = 0;
+        return;
+      }
+      tl_unlock_px += px;
+      if (tl_unlock_px > -kUnlockPx) return;
+      px = tl_unlock_px;
+      tl_unlock_px = 0;
     }
     const float secs = px * (float)tl_secs / lane_w + tl_pan_frac;
     const int32_t whole = (int32_t)secs;
@@ -868,7 +992,7 @@ struct UITask::State {
         break;
       case 3: zoom(-1); break;
       case 4: zoom(1); break;
-      case 5: tl_live = true; break;
+      case 5: goLive(); break;
       default: goTab(item - 5); break;  // Chats, Contacts, Device
     }
   }
@@ -1044,6 +1168,9 @@ struct UITask::State {
   void applyOptions() {
     if (opt.text != text_size) applyTextSize(opt.text);
     input.setBallSpeed(opt.ball);
+    display->setBrightness(brightLevel(opt.bright));
+    if (display->backlightOn()) input.setKeyboardLight(kKeyLight[opt.keys]);
+    g_clock12 = opt.clock12 != 0;
     dirty = true;
   }
 
@@ -1056,14 +1183,19 @@ struct UITask::State {
       const size_t n = f.readBytes(buf, sizeof(buf) - 1);
       f.close();
       buf[n] = 0;
-      int v[6];
-      if (sscanf(buf, "%d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) {
+      int v[9] = {0, 0, 0, 0, 0, 0, kBrightSteps - 1, 0, 0};
+      const int got = sscanf(buf, "%d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7],
+                             &v[8]);
+      if (got >= 6) {  // six in files from before brightness, keyboard light and the clock
         opt.text = v[0] >= 0 && v[0] < kTextSizeCount ? v[0] : 0;
         opt.timeout = v[1] >= 0 && v[1] < kTimeoutCount ? v[1] : defaultTimeout();
         opt.wake = v[2] != 0;
         opt.popups = v[3] != 0;
         opt.ball = v[4] >= 0 && v[4] < kBallCount ? v[4] : 1;
         opt.touch = v[5] != 0;
+        opt.bright = v[6] >= 0 && v[6] < kBrightSteps ? v[6] : kBrightSteps - 1;
+        opt.keys = v[7] >= 0 && v[7] < kKeyLightCount ? v[7] : 0;
+        opt.clock12 = v[8] != 0;
       }
     }
 #endif
@@ -1075,7 +1207,8 @@ struct UITask::State {
 #if defined(ESP32)
     File f = SPIFFS.open(kSettingsFile, "w");
     if (!f) return false;
-    f.printf("%d %d %d %d %d %d\n", opt.text, opt.timeout, opt.wake, opt.popups, opt.ball, opt.touch);
+    f.printf("%d %d %d %d %d %d %d %d %d\n", opt.text, opt.timeout, opt.wake, opt.popups, opt.ball, opt.touch,
+             opt.bright, opt.keys, opt.clock12);
     f.close();
 #endif
     return true;
@@ -1084,6 +1217,7 @@ struct UITask::State {
   unsigned long screenTimeoutMs() const { return kTimeouts[opt.timeout]; }
 
   // What a setting shows on the right.
+  mutable char value_buf[32];
   const char* settingValue(int row) const {
     switch (row) {
       case kSetRadio: {
@@ -1091,6 +1225,25 @@ struct UITask::State {
         return p >= 0 ? radiopresets::kPresets[p].title : "Custom";
       }
       case kSetText: return kTextSizes[opt.text].name;
+      case kSetBright:
+        snprintf(value_buf, sizeof(value_buf), "%d%%", brightLevel(opt.bright) * 100 / TDeckDisplay::kBrightnessLevels);
+        return value_buf;
+      case kSetKeys: return input.hasKeyboard() ? kKeyLightNames[opt.keys] : "No keyboard heard yet";
+      case kSetClock: return opt.clock12 ? "12-hour" : "24-hour";
+      case kSetZone:
+        formatZone(mesh->farscape.tzMinutes(), value_buf, sizeof(value_buf));
+        return value_buf;
+      case kSetTime: {
+        const uint32_t t = now();
+        if (t < kMinSaneEpoch) return "Not set";
+        static const char* const kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        const eink::Civil c = eink::civil(t, mesh->farscape.tzMinutes());
+        char hm[12];
+        formatHM(c.hour, c.minute, hm, sizeof(hm));
+        snprintf(value_buf, sizeof(value_buf), "%d %s %d  %s", c.day, kMonths[c.month - 1], c.year, hm);
+        return value_buf;
+      }
       case kSetTimeout: return kTimeoutNames[opt.timeout];
       case kSetWake: return opt.wake ? "On" : "Off";
       case kSetPopups: return opt.popups ? "On" : "Off";
@@ -1101,13 +1254,53 @@ struct UITask::State {
     }
   }
 
-  // Changes a setting to its next (dir > 0) or previous value, or runs it.
-  void changeSetting(int row, int dir) {
+  static uint8_t clampStep(uint8_t v, int dir, int count) {
+    const int n = (int)v + (dir > 0 ? 1 : -1);
+    return (uint8_t)(n < 0 ? 0 : n >= count ? count - 1 : n);
+  }
+
+  // Half an hour east (dir > 0) or west.
+  void stepZone(int dir) {
+    int tz = mesh->farscape.tzMinutes();
+    // to the next half hour that way (from +5:45, east is +6 and west +5:30)
+    const int below = tz >= 0 ? tz / 30 * 30 : -((-tz + 29) / 30 * 30);
+    tz = dir > 0 ? below + 30 : (below == tz ? tz - 30 : below);
+    if (tz < -12 * 60) tz = -12 * 60;
+    if (tz > 14 * 60) tz = 14 * 60;
+    char cmd[32], reply[64];
+    const int a = tz < 0 ? -tz : tz;
+    snprintf(cmd, sizeof(cmd), "set web.tz %c%d:%02d", tz < 0 ? '-' : '+', a / 60, a % 60);
+    mesh->farscape.handleCommand(cmd, reply, sizeof(reply));
+  }
+
+  // Changes a setting to its next (dir > 0) or previous value, or runs it. `sideways`: from rolling or the
+  // arrow keys rather than a click or tap.
+  void changeSetting(int row, int dir, bool sideways = false) {
     const bool was_armed = reset_armed;
     reset_armed = false;
     auto step = [dir](uint8_t& v, int count) { v = (uint8_t)((v + count + (dir > 0 ? 1 : -1)) % count); };
     switch (row) {
       case kSetText: step(opt.text, kTextSizeCount); break;
+      case kSetBright:
+        // Clicks go round; rolling sideways stops at the ends.
+        if (sideways) opt.bright = clampStep(opt.bright, dir, kBrightSteps);
+        else step(opt.bright, kBrightSteps);
+        break;
+      case kSetKeys:
+        if (sideways) opt.keys = clampStep(opt.keys, dir, kKeyLightCount);
+        else step(opt.keys, kKeyLightCount);
+        break;
+      case kSetClock: opt.clock12 = !opt.clock12; break;
+      case kSetZone:
+        if (!sideways) {
+          startPrompt(kTimeZone);
+          return;
+        }
+        stepZone(dir);
+        return;
+      case kSetTime:
+        startPrompt(kDateTime);
+        return;
       case kSetTimeout: step(opt.timeout, kTimeoutCount); break;
       case kSetWake: opt.wake = !opt.wake; break;
       case kSetPopups: opt.popups = !opt.popups; break;
@@ -1174,6 +1367,7 @@ struct UITask::State {
     if (r.path_hash_size >= 1 && r.path_hash_size <= 3) p->path_hash_mode = r.path_hash_size - 1;
     mesh->savePrefs();
     radio_driver.setParams(p->freq, p->bw, p->sf, p->cr);
+    mesh->pushSelfInfoToApp();  // a connected app shows the new radio settings
     preset_armed = -1;
     screen = kSettings;
     char msg[64];
@@ -1233,8 +1427,19 @@ struct UITask::State {
 
   void openSettings() {
     settings_sel = 0;
+    settings_top = 0;
     reset_armed = false;
     screen = kSettings;
+  }
+
+  // Rows with values: rolling sideways (or < and >) changes them. Elsewhere < goes back.
+  static bool hasValue(int row) {
+    return row != kSetRadio && row != kSetTime && row != kSetCalib && row != kSetReset;
+  }
+
+  void showSettingSel() {
+    if (settings_sel < settings_top) settings_top = settings_sel;
+    if (settings_sel >= settings_top + kSettingVisible) settings_top = settings_sel - kSettingVisible + 1;
   }
 
   void handleSettings(int ev) {
@@ -1244,11 +1449,16 @@ struct UITask::State {
     } else if (ev == TDeckInput::kDown) {
       if (settings_sel < kSettingRows - 1) settings_sel++;
       reset_armed = false;
-    } else if (ev == TDeckInput::kClick || ev == TDeckInput::kEnter || ev == TDeckInput::kRight) {
+    } else if (ev == TDeckInput::kClick || ev == TDeckInput::kEnter) {
+      changeSetting(settings_sel, 1);
+    } else if ((ev == TDeckInput::kRight || ev == TDeckInput::kLeft) && hasValue(settings_sel)) {
+      changeSetting(settings_sel, ev == TDeckInput::kRight ? 1 : -1, true);
+    } else if (ev == TDeckInput::kRight) {
       changeSetting(settings_sel, 1);
     } else if (ev == TDeckInput::kLeft || ev == TDeckInput::kBackspace) {
       screen = kDevice;
     }
+    showSettingSel();
   }
 
   void drawSettings(Adafruit_GFX& g) {
@@ -1257,12 +1467,15 @@ struct UITask::State {
     drawText(g, kBold, x + 6, 16, "Settings", kText);
     drawStatus(g);
     addHit(0, 0, 150, kHeaderH, kHitButton, kBtnBack);
-    static const char* const kLabels[kSettingRows] = {"Radio preset", "Text size",         "Screen turns off after",
-                                                      "Wake for new messages", "New message pop-ups",
-                                                      "Trackball speed",   "Touch screen",
-                                                      "Calibrate the touch screen", "Reset settings"};
-    for (int i = 0; i < kSettingRows; i++) {
-      const int ry = kHeaderH + 2 + i * kSettingRowH;
+    static const char* const kLabels[kSettingRows] = {
+        "Radio preset",   "Text size",     "Brightness",   "Keyboard light",  "Screen turns off after",
+        "Wake for new messages", "New message pop-ups", "Clock", "Time zone", "Date and time",
+        "Trackball speed", "Touch screen", "Calibrate the touch screen", "Reset settings"};
+    const int max_top = kSettingRows - kSettingVisible;
+    if (settings_top > max_top) settings_top = max_top;
+    if (settings_top < 0) settings_top = 0;
+    for (int i = settings_top; i < kSettingRows && i < settings_top + kSettingVisible; i++) {
+      const int ry = kHeaderH + 2 + (i - settings_top) * kSettingRowH;
       if (i == settings_sel) g.fillRect(0, ry, W, kSettingRowH, kSelected);
       addHit(0, ry, W, kSettingRowH, kHitSetting, i);
       drawText(g, kBody, 10, ry + 16, kLabels[i], kText);
@@ -1270,7 +1483,12 @@ struct UITask::State {
       if (v[0] != 0) drawRight(g, kSmall, W - 10, ry + 14, v, i == kSetReset ? kWarn : kAccent);
       if (i < kSettingRows - 1) g.drawFastHLine(10, ry + kSettingRowH - 1, W - 20, kBar);
     }
-    drawFooter(g, "Tap, or roll and click, to change   < back");
+    // Where the list is, when it doesn't all fit.
+    const int track = kSettingVisible * kSettingRowH;
+    const int bar_h = track * kSettingVisible / kSettingRows;
+    const int bar_y = kHeaderH + 2 + (track - bar_h) * settings_top / (max_top > 0 ? max_top : 1);
+    g.fillRect(W - 3, bar_y, 2, bar_h, kMuted);
+    drawFooter(g, "Click: change   Roll sideways: adjust   Del: back");
   }
 
   void mapPoint(const TDeckTouch::Point& p, int& x, int& y) const {
@@ -1405,8 +1623,9 @@ struct UITask::State {
       case kBtnZoomOut: zoom(1); break;
       case kBtnLatest:
         if (screen == kConvo) scroll = 0;
-        else tl_live = true;
+        else goLive();
         break;
+      case kBtnQuick: openQuick(); break;
       case kBtnMenu:
         tl_menu = true;
         tl_menu_sel = 0;
@@ -1424,7 +1643,7 @@ struct UITask::State {
         else handleConvo(TDeckInput::kLeft);
         break;
       case kBtnOk: finishPrompt(); break;
-      case kBtnCancel: screen = tab; break;
+      case kBtnCancel: screen = prompt_from; break;
       case kBtnReply: replyToDetail(false); break;
       case kBtnOpen: replyToDetail(true); break;
       case kBtnClose: tl_detail = false; break;
@@ -1473,6 +1692,8 @@ struct UITask::State {
         break;
       case kHitButton: pressButton(h->arg); break;
       case kHitPreset: choosePreset(h->arg); break;
+      case kHitQuickClose: quick = false; break;
+      case kHitQuick: quickChange(h->arg / 2, h->arg % 2 ? 1 : -1, true); break;
       case kHitSetting:
         if (h->arg != settings_sel) reset_armed = false;
         settings_sel = h->arg;
@@ -1503,6 +1724,9 @@ struct UITask::State {
     } else if (screen == kPresets && !horizontal && y >= kHeaderH) {
       drag = kDragPresets;
       drag_v0 = preset_top;
+    } else if (screen == kSettings && !horizontal && y >= kHeaderH) {
+      drag = kDragSettings;
+      drag_v0 = settings_top;
     } else if (screen == kConvo && !horizontal && y >= kHeaderH) {
       drag = kDragConvo;
       drag_v0 = scroll;
@@ -1541,6 +1765,15 @@ struct UITask::State {
         const int max_top = radiopresets::kPresetCount - kPresetRows;
         preset_top = t < 0 ? 0 : t > max_top ? max_top : t;
         preset_armed = -1;
+        break;
+      }
+      case kDragSettings: {
+        const int t = drag_v0 - dy / kSettingRowH;
+        const int max_top = kSettingRows - kSettingVisible;
+        settings_top = t < 0 ? 0 : t > max_top ? max_top : t;
+        reset_armed = false;
+        if (settings_sel < settings_top) settings_sel = settings_top;
+        if (settings_sel >= settings_top + kSettingVisible) settings_sel = settings_top + kSettingVisible - 1;
         break;
       }
       default: break;
@@ -1617,6 +1850,17 @@ struct UITask::State {
   // ---------- input
 
   void handle(int ev) {
+    if (ev == TDeckInput::kHold) {
+      if (quick) quick = false;
+      else openQuick();
+      dirty = true;
+      return;
+    }
+    if (quick) {
+      handleQuick(ev);
+      dirty = true;
+      return;
+    }
     switch (screen) {
       case kTimeline: handleTimeline(ev); break;
       case kChats:
@@ -1709,7 +1953,7 @@ struct UITask::State {
 
   void handlePrompt(int ev) {
     if (ev == TDeckInput::kLeft || (ev == TDeckInput::kBackspace && prompt_len == 0)) {
-      screen = tab;
+      screen = prompt_from;
     } else if (ev == TDeckInput::kBackspace) {
       prompt[--prompt_len] = 0;
     } else if (ev == TDeckInput::kEnter || ev == TDeckInput::kClick) {
@@ -1720,12 +1964,106 @@ struct UITask::State {
     }
   }
 
+  // ---------- quick settings
+
+  void openQuick() {
+    quick = true;
+    quick_sel = 0;
+  }
+
+  // dir: -1 or +1; `buttons`: from the - and + buttons or rolling sideways (stops at the ends) rather than a click
+  // (goes round).
+  void quickChange(int row, int dir, bool buttons) {
+    quick_sel = row;
+    switch (row) {
+      case kQuickBright:
+        opt.bright = buttons ? clampStep(opt.bright, dir, kBrightSteps) : (uint8_t)((opt.bright + 1) % kBrightSteps);
+        break;
+      case kQuickKeys:
+        opt.keys = buttons ? clampStep(opt.keys, dir, kKeyLightCount) : (uint8_t)((opt.keys + 1) % kKeyLightCount);
+        break;
+      case kQuickOff:
+        quick = false;
+        sleepScreen();
+        return;
+      case kQuickSettings:
+        quick = false;
+        settings_sel = kSetBright;
+        showSettingSel();
+        screen = kSettings;
+        return;
+      default: return;
+    }
+    applyOptions();
+    saveSettings();
+  }
+
+  void handleQuick(int ev) {
+    if (ev == TDeckInput::kUp) {
+      if (quick_sel > 0) quick_sel--;
+    } else if (ev == TDeckInput::kDown) {
+      if (quick_sel < kQuickRows - 1) quick_sel++;
+    } else if (ev == TDeckInput::kLeft || ev == TDeckInput::kRight || ev == '-' || ev == '+' || ev == '=') {
+      const int dir = ev == TDeckInput::kRight || ev == '+' || ev == '=' ? 1 : -1;
+      if (quick_sel <= kQuickKeys) quickChange(quick_sel, dir, true);
+      else if (ev == TDeckInput::kLeft) quick = false;
+    } else if (ev == TDeckInput::kClick || ev == TDeckInput::kEnter) {
+      quickChange(quick_sel, 1, false);
+    } else if (ev == TDeckInput::kBackspace) {
+      quick = false;
+    }
+  }
+
+  void drawQuick(Adafruit_GFX& g) {
+    addHit(0, 0, W, H, kHitQuickClose, 0);
+    const int w = 300, x = (W - w) / 2;
+    const int h = 26 + kQuickRows * kQuickRowH + 6;
+    const int y = (H - h) / 2;
+    g.fillRoundRect(x, y, w, h, 6, kBar);
+    g.drawRoundRect(x, y, w, h, 6, kSelected);
+    addHit(x, y, w, h, kHitBlock, 0);
+    drawText(g, kBold, x + 10, y + 17, "Quick settings", kText);
+    drawRight(g, kSmall, x + w - 10, y + 16, "hold: close", kMuted);
+    char v[16];
+    for (int i = 0; i < kQuickRows; i++) {
+      const int ry = y + 26 + i * kQuickRowH;
+      if (i == quick_sel) g.fillRoundRect(x + 4, ry, w - 8, kQuickRowH - 2, 4, kSelected);
+      const char* label = i == kQuickBright ? "Brightness" : i == kQuickKeys ? "Keyboard light"
+                          : i == kQuickOff  ? "Turn the screen off" : "More settings";
+      drawText(g, kBody, x + 12, ry + 19, label, kText);
+      if (i <= kQuickKeys) {
+        if (i == kQuickBright) {
+          snprintf(v, sizeof(v), "%d%%", brightLevel(opt.bright) * 100 / TDeckDisplay::kBrightnessLevels);
+        } else {
+          snprintf(v, sizeof(v), "%s", kKeyLightNames[opt.keys]);
+        }
+        const int bx = x + w - 10 - 26;
+        drawButton(g, bx, ry + 3, 26, 22, "+", 0);
+        drawButton(g, bx - 4 - 26 - 52, ry + 3, 26, 22, "-", 0);
+        // the buttons' hits: row*2 for -, row*2+1 for +
+        n_hits -= 2;
+        addHit(bx - 4 - 26 - 52, ry, 26 + 4, kQuickRowH, kHitQuick, i * 2);
+        addHit(bx - 4, ry, 30 + 4, kQuickRowH, kHitQuick, i * 2 + 1);
+        const int vx = bx - 4 - 52 + (52 - textWidth(kSmall, v)) / 2;
+        drawText(g, kSmall, vx, ry + 18, v, kAccent);
+      } else {
+        addHit(x + 4, ry, w - 8, kQuickRowH, kHitQuick, i * 2 + 1);
+      }
+    }
+  }
+
   // ---------- drawing
 
   uint32_t now() const { return mesh->getRTCClock()->getCurrentTime(); }
 
   // The battery, clock and Wi-Fi on the right of the header. Returns where they start.
   int drawStatus(Adafruit_GFX& g) {
+    const int left = drawStatusItems(g);
+    addHit(left, 0, W - left, kHeaderH, kHitButton, kBtnQuick);
+    return left;
+  }
+
+  int drawStatusItems(Adafruit_GFX& g) {
     char s[32];
     int x = W - 4;
     if (battery_mv > 1000) {
@@ -1742,7 +2080,7 @@ struct UITask::State {
     const uint32_t t = now();
     if (t >= kMinSaneEpoch) {
       const eink::Civil c = eink::civil(t, mesh->farscape.tzMinutes());
-      snprintf(s, sizeof(s), "%02d:%02d", c.hour, c.minute);
+      formatHM(c.hour, c.minute, s, sizeof(s));
       drawRight(g, kSmall, x, 14, s, kText);
       x -= textWidth(kSmall, s) + 8;
     }
@@ -1845,8 +2183,10 @@ struct UITask::State {
       if (c.hour == 0 && c.minute == 0) {
         static const char* const kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
         snprintf(label, sizeof(label), "%s %d", kDays[c.weekday], c.day);
+      } else if (g_clock12 && c.minute == 0) {
+        snprintf(label, sizeof(label), "%d%s", (c.hour + 11) % 12 + 1, c.hour < 12 ? "am" : "pm");
       } else {
-        snprintf(label, sizeof(label), "%02d:%02d", c.hour, c.minute);
+        formatHM(c.hour, c.minute, label, sizeof(label));
       }
       const int lx = x - textWidth(kSmall, label) / 2;
       if (lx > name_w + 1 && lx + textWidth(kSmall, label) < W) drawText(g, kSmall, lx, y + 9, label, kMuted);
@@ -1858,7 +2198,16 @@ struct UITask::State {
     else snprintf(sp, sizeof(sp), "%uh", (unsigned)((span + 1800) / 3600));
     g.fillRect(0, y, name_w, kRulerH, kBar);
     drawText(g, kSmall, 6, y + 10, sp, kText);
-    drawText(g, kSmall, 6 + textWidth(kSmall, sp) + 6, y + 10, tl_live ? "live" : "past", tl_live ? kGood : kWarn);
+    const int lx = 6 + textWidth(kSmall, sp) + 6;
+    if (tl_live) {
+      drawText(g, kSmall, lx, y + 10, "live", kGood);
+    } else {
+      // Looking back: a tap here (or Now below) goes back to now and follows the clock again.
+      const int w = textWidth(kSmall, "now") + 8;
+      g.drawRoundRect(lx - 3, y + 1, w, kRulerH - 2, 3, kWarn);
+      drawText(g, kSmall, lx + 1, y + 10, "now", kWarn);
+    }
+    addHit(0, y, name_w, kRulerH, kHitButton, kBtnLatest);
     g.drawFastVLine(name_w - 1, y, kRulerH, kSelected);
   }
 
@@ -2254,7 +2603,7 @@ struct UITask::State {
   }
 
   void drawContacts(Adafruit_GFX& g) {
-    if (millis() - contacts_built > 5000) buildContacts();
+    if (millis() - contacts_built > 5000 || contacts_total != mesh->getNumContacts()) buildContacts();
     filterList();
     if (visible_count == 0) {
       if (filter[0] != 0) drawEmpty(g, "No contacts match", nullptr);
@@ -2509,6 +2858,8 @@ struct UITask::State {
     g.fillRect(0, 0, W, kHeaderH, kBar);
     const char* title = prompt_for == kWifiName       ? "Wi-Fi network"
                         : prompt_for == kWifiPassword ? "Wi-Fi password"
+                        : prompt_for == kTimeZone     ? "Time zone"
+                        : prompt_for == kDateTime     ? "Date and time"
                                                       : "Run a command";
     drawText(g, kBold, 8, 16, title, kText);
     drawStatus(g);
@@ -2521,6 +2872,12 @@ struct UITask::State {
       screenText(wifi_name, s, sizeof(s));
       snprintf(line, sizeof(line), "Password for %s (empty for an open network).", s);
       drawClipped(g, kSmall, 8, y, line, W - 16, kMuted);
+    } else if (prompt_for == kTimeZone) {
+      drawText(g, kSmall, 8, y, "Hours from UTC, like +10, -5 or +5:30. The web", kMuted);
+      drawText(g, kSmall, 8, y + 11, "page and the e-reader page use it too.", kMuted);
+    } else if (prompt_for == kDateTime) {
+      drawText(g, kSmall, 8, y, "Local date and time, like 2026-12-14 09:30. With", kMuted);
+      drawText(g, kSmall, 8, y + 11, "Wi-Fi the clock is set from the network instead.", kMuted);
     } else {
       drawText(g, kSmall, 8, y, "A command for the device, as on the web page's", kMuted);
       drawText(g, kSmall, 8, y + 11, "console: for example  get wifi.status  or  reboot", kMuted);
@@ -2583,6 +2940,7 @@ struct UITask::State {
       case kSettings: drawSettings(g); break;
       case kPresets: drawPresets(g); break;
     }
+    if (quick) drawQuick(g);
     drawToast(g);
     display->flush();
     last_render = millis();
@@ -2597,6 +2955,7 @@ struct UITask::State {
     sig = sig * 31 + battery_mv / 50;
     sig = sig * 31 + (net.isWifiConnected() ? 1 : 0) + (net.isSetupApActive() ? 2 : 0);
     sig = sig * 31 + mesh->farscape.latestRev();
+    sig = sig * 31 + mesh->farscape.configRev();  // channels or settings changed, here, on the web page or in an app
     sig = sig * 31 + mesh->getNumContacts();
     sig = sig * 31 + (touch.found() ? 1 : 0) + (input.hasKeyboard() ? 2 : 0);
     if (screen == kTimeline && tl_live) sig = sig * 31 + t / (tl_secs / lane_w + 1);  // follow the clock
@@ -2729,7 +3088,7 @@ void UITask::loop() {
   // moment) is later than now_ms, and an unsigned difference would wrap and turn the screen straight off.
   const unsigned long timeout = s.screenTimeoutMs();
   if (timeout != 0 && _display->backlightOn() && (long)(millis() - s.last_input) > (long)timeout) {
-    _display->setBacklight(false);
+    s.sleepScreen();
   }
   if (s.toast[0] != 0 && (long)(now_ms - s.toast_until) >= 0) {
     s.toast[0] = 0;

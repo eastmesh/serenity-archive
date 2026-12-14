@@ -549,6 +549,9 @@ nav button[aria-pressed=true]{background:var(--active)}
       });
       store.cursor = r.cursor;
       if (changed) { persist(); renderConversations(); if (current) renderMessages(); renderTimeline(); }
+      // channels or settings changed by a MeshCore app, the device's screen or another browser
+      if (state && r.cfg != null && r.cfg !== state.cfg) { state.cfg = r.cfg; loadState(); }
+      if (contactsAt && r.contacts != null && r.contacts !== contactList.length && Date.now() - contactsAt > 5000) loadContacts();
       setPill();
       polling = false;
       if (r.more) return poll();
@@ -1213,8 +1216,8 @@ nav button[aria-pressed=true]{background:var(--active)}
       secret.spellcheck = false;
       var cinfo = el("div", "msg-line");
       cinfo.setAttribute("aria-live", "polite");
-      // MeshCore's companion protocol has no notice for channel changes: an app reads the channels when it connects.
-      if (state && state.appConnected) cs.appendChild(el("p", "note", "A MeshCore app is connected to the radio: it shows a new channel once it reconnects."));
+      // The radio sends a connected app the new channel as it would answer the app asking for it.
+      if (state && state.appConnected) cs.appendChild(el("p", "note", "A MeshCore app is connected to the radio: it's told about the new channel straight away (some apps only show it once they reconnect)."));
       cs.appendChild(cname);
       cs.appendChild(secret);
       cs.appendChild(cinfo);

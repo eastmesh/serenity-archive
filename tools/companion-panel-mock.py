@@ -32,6 +32,7 @@ lock = threading.Lock()
 dev = {
     "boot": random.randint(1, 2**31),
     "rev": 0,
+    "cfg": 0,             # bumped when the channels or settings are saved, by anyone (MyMesh::saveChannels/savePrefs)
     "seq": 0,
     "name": "Serenity Test",
     "key": hashlib.sha256(b"self").hexdigest(),
@@ -534,6 +535,14 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 where, page = eink_post(form)
             return self.redirect(where) if where else self.send(200, page, "text/html; charset=utf-8")
+        if url.path == "/mock/app-channel":
+            # mock only: a MeshCore app sets a channel (CMD_SET_CHANNEL), with no sign-in, for checking the page picks it up
+            with lock:
+                used = {c["i"] for c in dev["channels"]}
+                i = next(i for i in range(40) if i not in used)
+                dev["channels"].append({"i": i, "name": body.decode() or "#from-app"})
+                dev["cfg"] += 1
+            return self.send(200, {"ok": True, "i": i})
         if not self.authed():
             return self.send(401, b"Unauthorized", "text/plain")
         if url.path == "/api/command":
@@ -546,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def cli(self, cmd):
         with lock:
+            if cmd.startswith("set "):
+                dev["cfg"] += 1
             if cmd.startswith("set name "):
                 dev["name"] = cmd[9:][:31]
                 return "OK"
@@ -612,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
             if not post and op == "state":
                 connected = wifi_connected()
                 return self.send(200, {
-                    "boot": dev["boot"], "rev": dev["rev"], "name": dev["name"], "key": dev["key"],
+                    "boot": dev["boot"], "rev": dev["rev"], "cfg": dev["cfg"], "name": dev["name"], "key": dev["key"],
                     "time": int(time.time()), "version": "v1.19.0-mock",
                     "radio": {"freq": 915.0, "bw": 250.0, "sf": 10, "cr": 5, "tx": 22},
                     "wifi": {"ssid": dev["ssid"], "connected": connected, "ip": "192.168.1.50" if connected else "",
@@ -638,8 +649,8 @@ class Handler(BaseHTTPRequestHandler):
                 more = len(items) > 25
                 items = items[:25]
                 cursor = items[-1]["rev"] if items else since
-                return self.send(200, {"boot": dev["boot"], "rev": dev["rev"], "items": items, "cursor": cursor,
-                                       "more": more})
+                return self.send(200, {"boot": dev["boot"], "rev": dev["rev"], "cfg": dev["cfg"],
+                                       "contacts": len(CONTACTS), "items": items, "cursor": cursor, "more": more})
             if post and op == "send":
                 to = arg("to", "")
                 text = body.decode("utf-8")
@@ -661,10 +672,12 @@ class Handler(BaseHTTPRequestHandler):
                 used = {c["i"] for c in dev["channels"]}
                 i = next(i for i in range(40) if i not in used)
                 dev["channels"].append({"i": i, "name": name})
+                dev["cfg"] += 1
                 return self.send(200, {"ok": True, "i": i})
             if post and op == "channel-remove":
                 i = int(arg("i", -1))
                 dev["channels"] = [c for c in dev["channels"] if c["i"] != i]
+                dev["cfg"] += 1
                 return self.send(200, {"ok": True})
             if post and op == "contact-add":
                 key, typ, name = (arg("key") or "").lower(), arg("type", "0"), body.decode("utf-8", "replace")
@@ -718,6 +731,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error": "bad settings"})
                 dev["manual_add"] = manual == "1"
                 dev["autoadd_config"], dev["autoadd_hops"] = config, hops
+                dev["cfg"] += 1
                 return self.send(200, {"ok": True})
             if post and op in ("advert", "clock"):
                 return self.send(200, {"ok": True})

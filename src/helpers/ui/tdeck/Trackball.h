@@ -26,11 +26,12 @@ struct Config {
   float px_per_edge = 1.5f;       // panning, in pixels an edge at a slow roll
   float accel_from = 40;          // edges a second where acceleration starts...
   float accel_to = 240;           // ...and where it reaches max_gain
-  float max_gain = 4;
+  float max_gain = 3.5f;
   uint32_t still_ms = 160;        // still this long: the roll is over
   int lock_edges = 3;             // edges seen before a roll is locked to an axis
   float rate_tau_ms = 70;         // smoothing of the speed estimate
-  float ease_tau_ms = 45;         // panning eases towards the ball with this time constant
+  float ease_tau_ms = 60;         // panning eases towards the ball with this time constant
+  float max_pan_px_s = 1100;      // the eased pan never moves faster than this, so a hard flick can't jump
   float glide_tau_ms = 220;       // a flick's glide slows with this time constant
   float glide_min_px_s = 120;     // a flick faster than this glides on
   float glide_stop_px_s = 25;     // a glide this slow stops
@@ -63,7 +64,7 @@ public:
 
 private:
   float gain() const;
-  void apply(int dx, int dy);
+  void apply(int dx, int dy, float rate_before);
 
   Config _c;
   bool _panning = false;

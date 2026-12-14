@@ -2,6 +2,7 @@
 
 #include <helpers/ui/tdeck/Trackball.h>
 
+#include <algorithm>
 #include <cmath>
 
 using trackball::Filter;
@@ -130,4 +131,35 @@ TEST(TdeckTrackball, ResetStopsARoll) {
 int main(int argc, char **argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+// While the screen is being sent the loop is held up and edges arrive in bunches: they shouldn't count
+// for much more than the same roll seen edge by edge.
+TEST(TdeckTrackball, BunchedEdgesDontJump) {
+  Rig even, bunched;
+  even.roll(1, 60, 4);  // 250 edges a second, one at a time
+  for (int i = 0; i < 6; i++) {
+    bunched.tick(0, 10, 0, 0);  // the same, ten at a time every 40 ms
+    bunched.idle(39);
+  }
+  EXPECT_GT(bunched.rows, 0);
+  EXPECT_LE(bunched.rows, even.rows + 2);
+}
+
+TEST(TdeckTrackball, PanNeverMovesTooFarInOneUpdate) {
+  Rig r;
+  r.f.setPanning(true);
+  float most = 0, last = 0;
+  for (int i = 0; i < 30; i++) {
+    r.tick(0, 0, 0, 12);
+    most = std::max(most, std::fabs(r.pan - last));
+    last = r.pan;
+    for (int k = 0; k < 9; k++) {
+      r.tick();
+      most = std::max(most, std::fabs(r.pan - last));
+      last = r.pan;
+    }
+  }
+  EXPECT_GT(r.pan, 100);
+  EXPECT_LE(most, trackball::Config().max_pan_px_s / 1000.0f + 0.01f);  // per millisecond update
 }

@@ -79,6 +79,12 @@ public:
   // History access for the API (main loop only).
   uint32_t bootId() const { return _boot_id; }
   uint32_t latestRev() const { return _rev; }
+  // The newest message that was in the history when the device started (kept in flash), or 0.
+  uint32_t savedSeq() const { return _loaded_seq; }
+  // Counts saves of the channels and settings, whoever made them (an app, this page, the device's screen), so the
+  // page and the screen can tell when to read them again.
+  uint32_t configRev() const { return _cfg_rev; }
+  void noteConfigChange() { _cfg_rev++; }
   int historyCapacity() const { return _capacity; }
   int historyCount() const { return _count; }
   const FarscapeMsg* historyAt(int i) const;  // 0 = oldest
@@ -121,6 +127,10 @@ private:
   void loadTimeZone();
   bool saveTimeZone(int minutes);
   void syncClockFromNetwork();
+  // The history is kept in flash, in a file of fixed slots (one a message, by seq), so it survives a restart.
+  void loadHistory();
+  void saveHistory();
+  bool createHistoryFile(uint32_t slots);
 
   FILESYSTEM* _fs;
   MyMesh* _mesh;
@@ -132,6 +142,11 @@ private:
   int _count;
   uint32_t _seq;
   uint32_t _rev;
+  uint32_t _cfg_rev;
+  uint32_t _saved_rev = 0;      // changes up to here are in flash
+  uint32_t _saved_slots = 0;    // messages the file holds (0: not kept)
+  uint32_t _loaded_seq = 0;
+  unsigned long _last_save = 0;
   uint32_t _boot_id;
   char _password[33];
   int _tz_minutes;

@@ -48,7 +48,8 @@ public:
     kDown,
     kLeft,
     kRight,
-    kClick,
+    kClick,  // the trackball pressed and let go
+    kHold,   // the trackball held down (no kClick follows)
   };
 
   void begin(TwoWire& wire);
@@ -64,6 +65,13 @@ public:
   float takePan() { return _ball.takePan(); }
   // The ball is rolling, or a pan is still easing or gliding: worth drawing again soon.
   bool ballMoving() const { return _ball.moving(); }
+  // Stop a roll, pan or glide where it is.
+  void stopBall() {
+    _ball.reset();
+    _rows = 0;
+  }
+  // The keyboard's backlight, 0 (off) to 255, if its firmware takes the command (LilyGo's does since 2023).
+  bool setKeyboardLight(uint8_t level);
 
 private:
   int readKeyboard();
@@ -74,8 +82,10 @@ private:
   uint8_t _misses = 0;
   unsigned long _next_poll = 0;
   bool _click_down = false;
+  bool _hold_sent = false;
   unsigned long _click_changed = 0;
   trackball::Filter _ball;
   int _rows = 0;  // rows taken from the ball and not yet handed out
+  unsigned long _next_row_ms = 0;  // when the next of them may go
   int _ball_speed = 1;
 };

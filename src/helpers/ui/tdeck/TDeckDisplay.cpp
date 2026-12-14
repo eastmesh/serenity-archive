@@ -41,7 +41,11 @@ bool TDeckDisplay::begin() {
   _panel.setRotation(DISPLAY_ROTATION);
   _panel.setSPISpeed(40000000);
   _panel.fillScreen(0x0000);
-  _frame.allocate();
+  if (_frame.allocate()) {
+    _sent = static_cast<uint16_t*>(heap_caps_malloc((size_t)kWidth * kHeight * sizeof(uint16_t),
+                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
+  _sent_valid = false;
   _isOn = true;
   setBacklight(true);
   return true;
@@ -54,15 +58,72 @@ Adafruit_GFX& TDeckDisplay::gfx() {
 
 void TDeckDisplay::flush() {
   if (!_isOn || !_frame.ready()) return;
-  _panel.drawRGBBitmap(0, 0, _frame.getBuffer(), kWidth, kHeight);
+  const uint16_t* frame = _frame.getBuffer();
+  if (_sent == nullptr) {
+    _panel.drawRGBBitmap(0, 0, const_cast<uint16_t*>(frame), kWidth, kHeight);
+    return;
+  }
+  // Send each run of changed rows as one block: a clock ticking over or a toast sends a few rows, not the
+  // whole screen, which is quicker and leaves the radio's shared bus free sooner.
+  const size_t row_bytes = kWidth * sizeof(uint16_t);
+  int y = 0;
+  _panel.startWrite();
+  while (y < kHeight) {
+    if (_sent_valid && memcmp(frame + y * kWidth, _sent + y * kWidth, row_bytes) == 0) {
+      y++;
+      continue;
+    }
+    const int y0 = y;
+    while (y < kHeight && (!_sent_valid || memcmp(frame + y * kWidth, _sent + y * kWidth, row_bytes) != 0)) y++;
+    const int h = y - y0;
+    _panel.setAddrWindow(0, y0, kWidth, h);
+    _panel.writePixels(const_cast<uint16_t*>(frame + y0 * kWidth), (uint32_t)kWidth * h);
+    memcpy(_sent + y0 * kWidth, frame + y0 * kWidth, row_bytes * h);
+  }
+  _panel.endWrite();
+  _sent_valid = true;
+}
+
+// The backlight driver (as in LilyGo's T-Deck examples): its enable pin high turns it on at full brightness, and
+// each short low pulse after that steps it one level dimmer, wrapping from the dimmest back to full. Held low for
+// a few milliseconds, it turns off and forgets its level.
+void TDeckDisplay::pulseTo(int level) {
+#if defined(PIN_TFT_LEDA_CTL) && PIN_TFT_LEDA_CTL >= 0
+  pinMode(PIN_TFT_LEDA_CTL, OUTPUT);
+  if (_level == 0) {
+    digitalWrite(PIN_TFT_LEDA_CTL, HIGH);
+    delayMicroseconds(30);
+    _level = kBrightnessLevels;
+  }
+  const int pulses = (kBrightnessLevels + _level - level) % kBrightnessLevels;
+  noInterrupts();
+  for (int i = 0; i < pulses; i++) {
+    digitalWrite(PIN_TFT_LEDA_CTL, LOW);
+    digitalWrite(PIN_TFT_LEDA_CTL, HIGH);
+  }
+  interrupts();
+#endif
+  _level = level;
 }
 
 void TDeckDisplay::setBacklight(bool on) {
 #if defined(PIN_TFT_LEDA_CTL) && PIN_TFT_LEDA_CTL >= 0
-  pinMode(PIN_TFT_LEDA_CTL, OUTPUT);
-  digitalWrite(PIN_TFT_LEDA_CTL, on ? HIGH : LOW);
+  if (on) {
+    if (_level != _want_level) pulseTo(_want_level);
+  } else if (_level != 0) {
+    pinMode(PIN_TFT_LEDA_CTL, OUTPUT);
+    digitalWrite(PIN_TFT_LEDA_CTL, LOW);
+    _level = 0;
+  }
 #endif
   _backlight = on;
+}
+
+void TDeckDisplay::setBrightness(int level) {
+  if (level < 1) level = 1;
+  if (level > kBrightnessLevels) level = kBrightnessLevels;
+  _want_level = level;
+  if (_backlight && _level != level) pulseTo(level);
 }
 
 void TDeckDisplay::clear() {

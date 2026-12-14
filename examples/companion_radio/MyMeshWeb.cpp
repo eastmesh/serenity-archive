@@ -21,6 +21,9 @@ constexpr uint32_t kMinSaneEpoch = 1735689600;  // 2025-01-01
 // that is connected hears about contacts added or removed here, as it does when the radio adds or replaces one.
 constexpr uint8_t kPushNewContact = 0x8A;
 constexpr uint8_t kPushContactDeleted = 0x8F;
+// The answers to CMD_APP_START and CMD_GET_CHANNEL, sent unasked when the settings or a channel change here.
+constexpr uint8_t kRespSelfInfo = 5;
+constexpr uint8_t kRespChannelInfo = 18;
 
 // Appends JSON into a fixed buffer. Once something does not fit, `full` is set and
 // nothing more is written; callers commit whole items with mark()/rewind().
@@ -191,6 +194,57 @@ void MyMesh::runCli(const char* command, char* reply, size_t reply_size) {
     StrHelper::strncpy(out, "Unknown command", sizeof(out));
   }
   StrHelper::strncpy(reply, out, reply_size);
+  // set name, set radio, set tx and the like: a connected app shows the node's name and radio from SELF_INFO
+  if (strncmp(command, "set ", 4) == 0) pushSelfInfoToApp();
+}
+
+void MyMesh::pushChannelToApp(int idx) {
+  if (!_serial->isConnected()) return;
+  ChannelDetails ch;
+  if (!getChannel(idx, ch)) return;
+  int i = 0;
+  out_frame[i++] = kRespChannelInfo;
+  out_frame[i++] = (uint8_t)idx;
+  memset(&out_frame[i], 0, 32);
+  StrHelper::strncpy((char*)&out_frame[i], ch.name, 32);
+  i += 32;
+  memcpy(&out_frame[i], ch.channel.secret, 16);  // as CMD_GET_CHANNEL: 128-bit keys only
+  i += 16;
+  _serial->writeFrame(out_frame, i);
+}
+
+void MyMesh::pushSelfInfoToApp() {
+  if (!_serial->isConnected()) return;
+  // laid out as MyMesh.cpp's answer to CMD_APP_START
+  int i = 0;
+  out_frame[i++] = kRespSelfInfo;
+  out_frame[i++] = ADV_TYPE_CHAT;
+  out_frame[i++] = _prefs.tx_power_dbm;
+  out_frame[i++] = MAX_LORA_TX_POWER;
+  memcpy(&out_frame[i], self_id.pub_key, PUB_KEY_SIZE);
+  i += PUB_KEY_SIZE;
+  int32_t lat = sensors.node_lat * 1000000.0;
+  int32_t lon = sensors.node_lon * 1000000.0;
+  memcpy(&out_frame[i], &lat, 4);
+  i += 4;
+  memcpy(&out_frame[i], &lon, 4);
+  i += 4;
+  out_frame[i++] = _prefs.multi_acks;
+  out_frame[i++] = _prefs.advert_loc_policy;
+  out_frame[i++] = (_prefs.telemetry_mode_env << 4) | (_prefs.telemetry_mode_loc << 2) | (_prefs.telemetry_mode_base);
+  out_frame[i++] = _prefs.manual_add_contacts;
+  uint32_t freq = _prefs.freq * 1000;
+  memcpy(&out_frame[i], &freq, 4);
+  i += 4;
+  uint32_t bw = _prefs.bw * 1000;
+  memcpy(&out_frame[i], &bw, 4);
+  i += 4;
+  out_frame[i++] = _prefs.sf;
+  out_frame[i++] = _prefs.cr;
+  int tlen = strlen(_prefs.node_name);
+  memcpy(&out_frame[i], _prefs.node_name, tlen);
+  i += tlen;
+  _serial->writeFrame(out_frame, i);
 }
 
 bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const char* body, size_t body_len,
@@ -202,6 +256,7 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     j.raw("{");
     j.key("boot"); j.u32(farscape.bootId());
     j.raw(","); j.key("rev"); j.u32(farscape.latestRev());
+    j.raw(","); j.key("cfg"); j.u32(farscape.configRev());
     j.raw(","); j.key("name"); j.str(_prefs.node_name);
     j.raw(","); j.key("key"); j.hex(self_id.pub_key, PUB_KEY_SIZE);
     j.raw(","); j.key("time"); j.u32(getRTCClock()->getCurrentTime());
@@ -285,6 +340,9 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     uint32_t since = queryValue(query, "since", v, sizeof(v)) ? strtoul(v, nullptr, 10) : 0;
     j.raw("{"); j.key("boot"); j.u32(farscape.bootId());
     j.raw(","); j.key("rev"); j.u32(farscape.latestRev());
+    // so the page reads the channels, settings and contacts again when an app (or the device's screen) changes them
+    j.raw(","); j.key("cfg"); j.u32(farscape.configRev());
+    j.raw(","); j.key("contacts"); j.i32(getNumContacts());
     j.raw(","); j.key("items"); j.raw("[");
     bool more = false;
     bool first = true;
@@ -395,6 +453,7 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
       return true;
     }
     saveChannels();
+    pushChannelToApp(free_idx);
     j.raw("{\"ok\":true,\"i\":"); j.i32(free_idx); j.raw("}");
     return true;
   }
@@ -410,6 +469,7 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     memset(&ch, 0, sizeof(ch));
     setChannel(idx, ch);
     saveChannels();
+    pushChannelToApp(idx);
     j.raw("{\"ok\":true}");
     return true;
   }
@@ -530,6 +590,7 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     _prefs.autoadd_config = config;
     _prefs.autoadd_max_hops = hops;
     savePrefs();
+    pushSelfInfoToApp();  // carries manual_add_contacts
     j.raw("{\"ok\":true}");
     return true;
   }

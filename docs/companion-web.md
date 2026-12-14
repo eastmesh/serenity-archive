@@ -4,7 +4,7 @@ The `*_companion_radio_web` builds are MeshCore companion radios with a chat pag
 
 It runs on ESP32 boards: ESP32, ESP32-S3, ESP32-C3 and ESP32-C6. nRF52 and RP2040 boards have no Wi-Fi, so they can't run it. See [Supported boards](#supported-boards) for the build to use.
 
-Each browser also keeps its own copy of the last 1,500 messages it has seen, so history stays visible in that browser after the device restarts.
+The device keeps its message history in flash, so it's still there after a restart (as much as fits: all of it on most boards, fewer messages where the flash is small). Each browser also keeps its own copy of the last 1,500 messages it has seen.
 
 ![The chat page in dark mode: recent chats, channels and the radio's companions on the left, a channel's messages and the composer on the right](./_assets/companion_web_chat_dark.png)
 
@@ -160,37 +160,47 @@ The T-Deck build lets you chat on the T-Deck itself, with its touch screen, keyb
 The screen has four tabs along the top, **Timeline**, **Chats**, **Contacts** and **Device**, with the clock, battery and Wi-Fi state on the right. It starts on the Timeline.
 
 - **Timeline** works as on the web page: every channel and conversation is a row, with each message placed at the time it was sent, the time along the top and a line at now. Channels come first in slot order, then direct conversations and rooms, newest first. The selected row is the one you write to.
-    - Roll the trackball up or down to choose a row, and left or right to slide back or forward through time. A slow roll moves one row or a little time at a time and a quicker one goes further; a quick sideways flick glides on for a moment. Each roll keeps to the direction it started in, so a slightly crooked roll up doesn't also slide sideways. Moving forward back to the newest messages follows them again: the top left shows **live** while it does, **past** when it doesn't.
+    - Roll the trackball up or down to choose a row, and left or right to slide back or forward through time. A slow roll moves one row or a little time at a time and a quicker one goes further, but rows from a quick roll are handed out a row or two a frame rather than all at once, and sliding through time has a top speed, so a hard roll doesn't jump; a quick sideways flick glides on for a moment. Each roll keeps to the direction it started in, so a slightly crooked roll up doesn't also slide sideways. Moving forward back to the newest messages follows them again: the top left shows **live** while it does, and a **now** button when it doesn't; tap it (or **Now** at the bottom) to go back to now. While it's live, a small roll back doesn't leave now, so the view stays put until you mean to look back.
     - Press **+** or **-** (typed with Alt or Sym, as the keys show) to show less or more time, from 1 minute to 24 hours, or use the menu below. It starts at an hour. While you're typing a message, **+** and **-** go into the message instead.
     - Type to write to the selected row, and press Enter (or the trackball) to send. The box at the bottom shows who it goes to and how many bytes are left.
     - With nothing typed, the trackball (or Enter) opens a menu: open the selected conversation to read its messages in full, read its messages in big bubbles, write in a big bubble, zoom in or out, go back to the newest, or go to another tab.
     - **Big bubble**, as in Farscape: tap a message (or choose **Read in big bubbles**) to show it on its own in the largest type that fits, with where it is in its conversation (**3 of 12**). Roll the trackball, swipe it sideways or use **<** and **>** to step through the conversation's messages. **Reply**, the trackball, Enter or simply typing turns it into a big reply bubble: a large text box in the colours of a message you send, starting with `@[name]` in a channel or room. Enter or **Send** sends it; **Back**, Backspace on an empty box or tapping outside it goes back with the draft kept. **Write in a big bubble** in the menu writes to the selected row the same way.
     - Messages that would overlap stack below each other, up to four deep. A dot by a name means it has unread messages.
     - **By touch:** tap a row to choose it, and tap the name of the chosen row to open its conversation. Tap a message to open it in the big bubble. Drag sideways to move through time, up or down to scroll the rows, and pinch to zoom. The buttons at the bottom zoom out (**-**) and in (**+**), go back to the newest (**Now**) and open the menu; while you're typing, a **Send** button takes their place.
+- **Quick settings:** hold the trackball down for half a second on any screen, or tap the clock and battery at the top right, for screen brightness, the keyboard light, turning the screen off and the rest of Settings. Roll to choose, roll sideways (or tap **-** and **+**) to change, and hold the trackball again, press Backspace or tap outside to close. A short click acts when the trackball is let go.
 - Elsewhere, tap a tab to go to it and tap anything in a list to open it, or roll the trackball left or right to change tab (one tab a roll) (left from Chats goes back to the Timeline), up or down to move through a list, and press it (or Enter) to open what's selected.
 - **Chats** lists every channel and each direct conversation or room server in the history, newest first, with the last message and an unread count. The Chats tab shows the total unread.
 - **Contacts** lists the companions and room servers the radio knows, most recently heard first, with their route and when they were last heard. Opening one starts a direct conversation.
 - In either list, typing searches by name; Backspace removes letters from the search. Drag the list to scroll it.
 - In a conversation, type and press Enter (or the trackball) to send. The number by the message box is how many bytes are left. Roll up to read earlier messages and right to jump back to the newest; roll left, or press Backspace with the box empty, to go back. Drag the messages to scroll, tap **Send** to send and the arrow at the top left to go back. Your direct messages show **sending**, **delivered**, **not confirmed** or **failed**.
 - **Device** shows the device name, the web page's address (or the setup network to join), Wi-Fi, radio settings, battery and counts. From there you can send an advert to nearby nodes or across the mesh, set up Wi-Fi (network name, then password; an empty name forgets the network), run any [CLI](#cli) command, such as `get wifi.status` or `reboot`, and open **Settings**.
-- **Settings** (tap a setting, or roll to it and click, to change it; it's kept on the device):
+- **Settings** (tap a setting, or roll to it and click, to change it; rolling sideways steps a value up or down; Backspace goes back; it's kept on the device). The list scrolls:
     - **Radio preset**: the MeshCore community's suggested radio settings, as the MeshCore apps list them (frequency, spreading factor, bandwidth and coding rate, and the path hash size where the preset sets one). The one in use is marked. Choose one and click or tap it again to set the radio; it changes straight away. Settings made another way show as **Custom**.
     - **Text size**: Normal, Large or Extra large. The Timeline's rows and messages, the Chats and Contacts lists and conversations grow; the tabs, buttons and Device screen keep their size.
+    - **Brightness**: the screen's backlight, in eight steps.
+    - **Keyboard light**: off, low, medium or high. It goes off with the screen and comes back with it. It needs keyboard firmware that takes the command, as LilyGo's has since 2023; Alt+B on the keyboard also turns it on and off.
     - **Screen turns off after**: 30 seconds to 10 minutes, or never (a minute to start with).
     - **Wake for new messages** and **New message pop-ups**: whether a new message lights the screen, and whether it shows at the bottom.
+    - **Clock**: 24-hour or 12-hour times, everywhere on the screen.
+    - **Time zone**: hours from UTC. Click to type it (like `+10`, `-5` or `+5:30`), or roll sideways to step half an hour. The web page and the e-reader page use the same setting (`set web.tz`).
+    - **Date and time**: set the clock by typing the local date and time (like `2026-12-14 09:30`), for when there's no Wi-Fi. With Wi-Fi the clock comes from the network, and a MeshCore app or the web page also sets it when they connect.
     - **Trackball speed**: slow, normal or fast.
     - **Touch screen**: off ignores touches (the trackball and keyboard still work). **Calibrate the touch screen** is here too.
     - **Reset settings** (click twice) puts these back, apart from the radio.
 - New messages light the screen and show for a few seconds at the bottom (not on the Timeline while it follows the newest messages, where they appear in their row); Settings can turn either off. Tap one to dismiss it. The screen goes dark after a minute without a key or touch (Settings changes how long); any key, touch or trackball move wakes it without acting on it.
 - Text is drawn smoothed in DejaVu Serif (rendered into the firmware by `tools/build-tdeck-fonts.py`). The fonts only have plain letters, digits and punctuation. Accented letters are shown without their accents, and emoji and other scripts show as a small box. Typing is limited to what the keyboard gives (Alt and Sym for digits and symbols).
 - If taps land in the wrong place (or the screen is the other way round), choose **Device**, **Settings**, then **Calibrate the touch screen** with the trackball, and tap the middle of each of the three crosses. The result is kept on the device. Touch hasn't been tried on hardware yet, so this is the fix if it's off. The bottom of the Device tab says whether the touch screen and keyboard were found.
-- There's no sound. Unread counts start again when the device restarts, as the history does.
+- There's no sound. After a restart the messages kept from before count as read.
 
 ## MeshCore apps
 
 The MeshCore apps can still connect over Wi-Fi on port 5000, as with MeshCore's own Wi-Fi companion firmware. Messages they send and receive also appear in the web page's history. A message is removed from the device's queue once an app collects it, but stays in the web history.
 
-Contacts and channels are stored once on the radio, so the page and the apps share them. A contact added or removed on the page shows up in a connected app straight away. MeshCore's companion protocol has no notice for channel changes, so a connected app shows a channel added or removed on the page once it reconnects (the page says so when an app is connected).
+Contacts, channels and settings are stored once on the radio, so the page, the T-Deck's screen and the apps share them, and a change made in one reaches the others:
+
+- A contact added or removed on the page shows up in a connected app straight away.
+- A channel added or removed on the page is sent to a connected app the way the radio answers an app asking for that channel, and changes to the name, radio settings (including a T-Deck radio preset) and automatic contact saving are sent the way the radio describes itself when an app connects. MeshCore's companion protocol has no notice made for these, so how an app shows them is up to the app: MeshCore Open shows new channels and settings straight away but keeps listing a removed channel until it reconnects. Reconnecting the app always brings it up to date.
+- Channels, settings and contacts changed in an app show on the page within a few seconds, and on the T-Deck's screen within a second.
 
 ## CLI
 

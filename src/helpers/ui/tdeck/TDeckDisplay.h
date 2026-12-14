@@ -25,10 +25,18 @@ public:
   Adafruit_GFX& gfx();
   // The frame buffer behind gfx() (kWidth x kHeight, RGB565), or null when drawing straight to the panel.
   uint16_t* frameBuffer() { return _frame.ready() ? _frame.getBuffer() : nullptr; }
-  // Sends what was drawn to the panel.
+  // Sends what was drawn to the panel: only the rows that changed since the last time, when there was memory for
+  // a copy of what the panel shows.
   void flush();
+  // Forget what the panel shows, so the next flush sends everything.
+  void invalidate() { _sent_valid = false; }
   void setBacklight(bool on);
   bool backlightOn() const { return _backlight; }
+  // The backlight's brightness, 1 (dimmest) to kBrightnessLevels. The T-Deck's backlight driver takes it as a
+  // count of short pulses on its enable pin.
+  static constexpr int kBrightnessLevels = 16;
+  void setBrightness(int level);
+  int brightness() const { return _want_level; }
 
   // DisplayDriver
   bool isOn() override { return _isOn; }
@@ -57,7 +65,13 @@ private:
 
   SPIClass _spi;
   Adafruit_ST7789 _panel;
+  void pulseTo(int level);
+
   Frame _frame;
+  uint16_t* _sent = nullptr;  // what the panel shows (PSRAM), for sending only what changed
+  bool _sent_valid = false;
+  int _level = 0;             // the backlight driver's level now (0: off)
+  int _want_level = kBrightnessLevels;
   bool _isOn;
   bool _backlight;
   uint16_t _color;

@@ -47,7 +47,7 @@ uv run pio device monitor --port <port> --baud 115200
 
 ## Message history size
 
-The device keeps 2,000 messages on boards with PSRAM and 160 on boards without. Set `-D FARSCAPE_HISTORY_SIZE=<n>` in a build's `build_flags` to change it. Without PSRAM, the history comes from the same internal RAM Wi-Fi and the web server need, so raise it with care.
+The device keeps 2,000 messages on boards with PSRAM and 160 on boards without, and saves them in flash (`/farscape_history` in SPIFFS) so they survive a restart. The file is made at first start as large as the history, or smaller when the flash is short of room (it keeps a quarter of the file system free for contacts and channels); with less room than 32 messages the history isn't saved and starts again at each restart. Set `-D FARSCAPE_HISTORY_SIZE=<n>` in a build's `build_flags` to change it. Without PSRAM, the history comes from the same internal RAM Wi-Fi and the web server need, so raise it with care.
 
 ## Working on the page
 

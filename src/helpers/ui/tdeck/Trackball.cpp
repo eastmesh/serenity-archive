@@ -20,16 +20,23 @@ float Filter::gain() const {
   return 1 + (_c.max_gain - 1) * s;
 }
 
-void Filter::apply(int dx, int dy) {
+void Filter::apply(int dx, int dy, float rate_before) {
+  // The speed before these edges and after, averaged: when the loop was held up (the screen being sent), the edges
+  // arrive in a bunch, and the speed straight after the bunch would scale it as if the ball had been spun.
+  const float after = _rate;
+  _rate = (rate_before + after) / 2;
+  const float g = gain();
+  _rate = after;
   if (_axis == kVertical && dy != 0) {
-    _rows += dy * gain() / _c.edges_per_row;
+    _rows += dy * g / _c.edges_per_row;
     const int whole = (int)_rows;  // towards zero; the fraction waits for the next edges
     _rows_out += whole;
     _rows -= whole;
   } else if (_axis == kHorizontal && dx != 0) {
     if (_panning) {
-      _target += dx * gain() * _c.px_per_edge;
-      _pan_v = (dx < 0 ? -1 : 1) * _rate * gain() * _c.px_per_edge;
+      _target += dx * g * _c.px_per_edge;
+      _pan_v = (dx < 0 ? -1 : 1) * _rate * g * _c.px_per_edge;
+      if (absf(_pan_v) > _c.max_pan_px_s) _pan_v = _pan_v < 0 ? -_c.max_pan_px_s : _c.max_pan_px_s;
     } else {
       _tab_edges += dx;
       if (!_tab_done && absi(_tab_edges) >= _c.edges_per_tab) {
@@ -73,12 +80,14 @@ void Filter::update(int up, int down, int left, int right, uint32_t now_ms) {
       if (_pre_x + _pre_y >= _c.lock_edges) {
         // Up and down is the usual roll, so sideways has to be clearly sideways.
         _axis = _pre_x * 2 > _pre_y * 3 ? kHorizontal : kVertical;
+        const float before = _rate;
         _rate += (_axis == kHorizontal ? _pre_x : _pre_y) * 1000.0f / _c.rate_tau_ms;
-        apply(_pre_dx, _pre_dy);
+        apply(_pre_dx, _pre_dy, before);
       }
     } else {
+      const float before = _rate;
       _rate += (_axis == kHorizontal ? left + right : up + down) * 1000.0f / _c.rate_tau_ms;
-      apply(right - left, down - up);
+      apply(right - left, down - up, before);
     }
   } else if (_rolling && now_ms - _last_edge_ms > _c.still_ms) {
     // The ball has stopped: the roll is over. A quick sideways flick glides on.
@@ -97,8 +106,16 @@ void Filter::update(int up, int down, int left, int right, uint32_t now_ms) {
       if (absf(_glide_v) < _c.glide_stop_px_s) _glide_v = 0;
     }
     // Ease towards the ball: pulses arrive unevenly, the view should not.
-    _shown += (_target - _shown) * (1 - expf(-(float)dt / _c.ease_tau_ms));
+    float step = (_target - _shown) * (1 - expf(-(float)dt / _c.ease_tau_ms));
+    const float most = _c.max_pan_px_s * dt / 1000.0f;
+    if (step > most) step = most;
+    if (step < -most) step = -most;
+    _shown += step;
     if (absf(_target - _shown) < 0.05f) _shown = _target;
+    // A hard flick can't build up a long way to catch up on after the ball stops.
+    const float lead = _c.max_pan_px_s * 0.25f;
+    if (_target - _shown > lead) _target = _shown + lead;
+    if (_shown - _target > lead) _target = _shown - lead;
   }
 }
 

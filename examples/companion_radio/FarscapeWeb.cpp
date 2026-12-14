@@ -4,6 +4,8 @@
 #include "MyMesh.h"
 
 #include <esp_heap_caps.h>
+#include <SPIFFS.h>
+#include <stdlib.h>
 #include <esp_system.h>
 #include <time.h>
 #include <helpers/TxtDataHelpers.h>
@@ -12,6 +14,22 @@ namespace {
 
 constexpr const char* kPasswordFile = "/farscape_web";
 constexpr const char* kTimeZoneFile = "/farscape_tz";
+constexpr const char* kHistoryFile = "/farscape_history";
+constexpr uint32_t kHistoryMagic = 0x31485346;  // "FSH1"
+constexpr unsigned long kHistorySaveMs = 400;   // changes are written this long after they happen, at most
+constexpr uint32_t kHistoryMinSlots = 32;
+
+struct HistoryHeader {
+  uint32_t magic;
+  uint32_t record_size;  // sizeof(FarscapeMsg): a different build's layout starts a new file
+  uint32_t slots;
+  uint32_t boot_id;      // kept, so browsers carry on from where they were rather than starting again
+};
+
+int compareSeq(const void* a, const void* b) {
+  const uint32_t x = static_cast<const FarscapeMsg*>(a)->seq, y = static_cast<const FarscapeMsg*>(b)->seq;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
 
 // "+10", "-5:30", "0" (hours east of UTC, in steps of 15 minutes, -12:00 to +14:00) to minutes.
 bool parseTimeZone(const char* s, int& minutes) {
@@ -51,7 +69,7 @@ void copyName(char* dest, size_t dest_size, const char* src, size_t src_len) {
 }  // namespace
 
 FarscapeWeb::FarscapeWeb()
-    : _fs(nullptr), _mesh(nullptr), _history(nullptr), _capacity(0), _head(0), _count(0), _seq(0), _rev(0),
+    : _fs(nullptr), _mesh(nullptr), _history(nullptr), _capacity(0), _head(0), _count(0), _seq(0), _rev(0), _cfg_rev(0),
       _boot_id(0), _password{0}, _tz_minutes(0), _last_clock_check(0), _last_deadline_check(0), _job_mutex(nullptr), _job_done(nullptr),
       _submit_mutex(nullptr), _job(nullptr) {
 }
@@ -72,6 +90,7 @@ void FarscapeWeb::begin(FILESYSTEM* fs, MyMesh* mesh, const char* legacy_ssid, c
     _capacity = 0;
     Serial.println("[FARSCAPE] no memory for message history");
   }
+  loadHistory();
 
   _job_mutex = xSemaphoreCreateMutex();
   _submit_mutex = xSemaphoreCreateMutex();
@@ -98,6 +117,7 @@ void FarscapeWeb::loop() {
   _network.loop(web_on, web_on);
   _web.loop();
   runPendingJob();
+  if (_rev != _saved_rev && millis() - _last_save >= kHistorySaveMs) saveHistory();
 
   // Unconfirmed direct messages stop waiting once their deadline passes.
   const uint32_t now_ms = millis();
@@ -277,6 +297,116 @@ int FarscapeWeb::clearConversation(bool channel, uint8_t channel_idx, const uint
     n++;
   }
   return n;
+}
+
+// ---------- history in flash
+
+bool FarscapeWeb::createHistoryFile(uint32_t slots) {
+  File f = _fs->open(kHistoryFile, "w");
+  if (!f) return false;
+  HistoryHeader h = {kHistoryMagic, (uint32_t)sizeof(FarscapeMsg), slots, _boot_id};
+  bool ok = f.write(reinterpret_cast<const uint8_t*>(&h), sizeof(h)) == sizeof(h);
+  uint8_t zero[512];
+  memset(zero, 0, sizeof(zero));
+  size_t left = (size_t)slots * sizeof(FarscapeMsg);
+  while (ok && left > 0) {
+    const size_t n = left < sizeof(zero) ? left : sizeof(zero);
+    ok = f.write(zero, n) == n;
+    left -= n;
+    if ((left & 0x3FFF) < n) vTaskDelay(1);  // a few seconds of writing at first start: let other tasks run
+  }
+  f.close();
+  if (!ok) _fs->remove(kHistoryFile);
+  return ok;
+}
+
+void FarscapeWeb::loadHistory() {
+  if (_fs == nullptr || _capacity == 0) return;
+  uint32_t slots = 0;
+  if (_fs->exists(kHistoryFile)) {
+    File f = _fs->open(kHistoryFile, "r");
+    HistoryHeader h;
+    if (f && f.read(reinterpret_cast<uint8_t*>(&h), sizeof(h)) == sizeof(h) && h.magic == kHistoryMagic &&
+        h.record_size == sizeof(FarscapeMsg) && h.slots > 0 && h.slots <= (uint32_t)_capacity &&
+        f.size() == sizeof(h) + (size_t)h.slots * sizeof(FarscapeMsg)) {
+      slots = h.slots;
+      int n = 0;
+      for (uint32_t i = 0; i < slots; i++) {
+        FarscapeMsg* m = &_history[n];
+        if (f.read(reinterpret_cast<uint8_t*>(m), sizeof(*m)) != sizeof(*m)) break;
+        if (m->seq != 0 && m->seq % slots == i) n++;
+      }
+      qsort(_history, n, sizeof(FarscapeMsg), compareSeq);
+      _head = 0;
+      _count = n;
+      for (int i = 0; i < n; i++) {
+        FarscapeMsg* m = &_history[i];
+        m->text[sizeof(m->text) - 1] = 0;
+        m->name[sizeof(m->name) - 1] = 0;
+        if (m->seq > _seq) _seq = m->seq;
+        if (m->rev > _rev) _rev = m->rev;
+      }
+      _boot_id = h.boot_id != 0 ? h.boot_id : _boot_id;
+      _saved_rev = _rev;
+      _loaded_seq = _seq;
+      // What was waiting for an ACK when the device stopped won't hear one now.
+      for (int i = 0; i < n; i++) {
+        FarscapeMsg* m = &_history[i];
+        if (m->status == FarscapeMsg::PENDING) {
+          m->status = FarscapeMsg::UNCONFIRMED;
+          m->ack = 0;
+          touch(m);
+        }
+      }
+      Serial.printf("[FARSCAPE] %d messages from flash (room for %lu)\n", n, (unsigned long)slots);
+    }
+    if (f) f.close();
+  }
+  if (slots == 0) {
+    // A new file: as many messages as fit in the history and in flash, keeping a quarter of the flash (and at
+    // least 48 KB) free for contacts, channels and the file system's own needs.
+    slots = (uint32_t)_capacity;
+    if (_fs == &SPIFFS) {
+      const size_t total = SPIFFS.totalBytes(), used = SPIFFS.usedBytes();
+      size_t old = 0;
+      if (_fs->exists(kHistoryFile)) {
+        File f = _fs->open(kHistoryFile, "r");
+        if (f) old = f.size();
+        f.close();
+      }
+      const size_t keep = total / 4 > 48 * 1024 ? total / 4 : 48 * 1024;
+      const size_t free_bytes = total > used ? total - used + old : old;
+      const size_t room = free_bytes > keep ? (free_bytes - keep) / sizeof(FarscapeMsg) : 0;
+      if (room < slots) slots = (uint32_t)room;
+    }
+    _fs->remove(kHistoryFile);
+    if (slots < kHistoryMinSlots || !createHistoryFile(slots)) {
+      Serial.println("[FARSCAPE] no room in flash: the message history starts again at each restart");
+      slots = 0;
+    }
+  }
+  _saved_slots = slots;
+}
+
+void FarscapeWeb::saveHistory() {
+  _last_save = millis();
+  if (_saved_slots == 0 || _fs == nullptr) {
+    _saved_rev = _rev;
+    return;
+  }
+  File f = _fs->open(kHistoryFile, "r+");
+  if (!f) return;
+  for (int i = 0; i < _count; i++) {
+    const FarscapeMsg* m = &_history[(_head + i) % _capacity];
+    if (m->rev <= _saved_rev) continue;
+    const size_t at = sizeof(HistoryHeader) + (size_t)(m->seq % _saved_slots) * sizeof(FarscapeMsg);
+    if (!f.seek(at) || f.write(reinterpret_cast<const uint8_t*>(m), sizeof(*m)) != sizeof(*m)) {
+      f.close();
+      return;  // try again next time
+    }
+  }
+  f.close();
+  _saved_rev = _rev;
 }
 
 // ---------- password

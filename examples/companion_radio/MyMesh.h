@@ -110,6 +110,9 @@ public:
     _prefs.node_lon = sensors.node_lon;
     _store->savePrefs(_prefs);
     _prefs.clearDirty();
+#if defined(FARSCAPE_WEB)
+    farscape.noteConfigChange();
+#endif
   }
 
 protected:
@@ -204,6 +207,10 @@ public:
   // Sends `len` bytes of text to "c<channel slot>" or "d<64 hex digit key>". Returns nullptr once sent,
   // else why not, with an HTTP status in *status.
   const char* webSend(const char* to, const char* text, size_t len, int* status);
+  // Tell a connected app about a change made here rather than by the app: a channel slot (RESP_CODE_CHANNEL_INFO, as
+  // CMD_GET_CHANNEL answers), or the name and radio settings (RESP_CODE_SELF_INFO, as CMD_APP_START answers).
+  void pushChannelToApp(int idx);
+  void pushSelfInfoToApp();
   // The e-reader page (MyMeshEink.cpp).
   bool handleEink(int what, const char* query, const char* body, const char* token, char* reply, size_t reply_size,
                   int* status);
@@ -230,7 +237,12 @@ private:
   bool isValidClientRepeatFreq(uint32_t f) const;
 
   // helpers, short-cuts
-  void saveChannels() { _store->saveChannels(this); }
+  void saveChannels() {
+    _store->saveChannels(this);
+#if defined(FARSCAPE_WEB)
+    farscape.noteConfigChange();
+#endif
+  }
   void saveContacts();
 
   DataStore* _store;
