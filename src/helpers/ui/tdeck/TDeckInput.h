@@ -56,6 +56,8 @@ public:
   int read();
   bool hasKeyboard() const { return _keyboard_seen; }
 
+  // How far the ball goes for a move: 0 slow, 1 normal, 2 fast.
+  void setBallSpeed(int level);
   // While on, sideways rolls pan smoothly (takePan) instead of giving kLeft and kRight.
   void setPanning(bool on) { _ball.setPanning(on); }
   // Pixels to pan since the last call; positive is the ball rolled right.
@@ -75,4 +77,5 @@ private:
   unsigned long _click_changed = 0;
   trackball::Filter _ball;
   int _rows = 0;  // rows taken from the ball and not yet handed out
+  int _ball_speed = 1;
 };

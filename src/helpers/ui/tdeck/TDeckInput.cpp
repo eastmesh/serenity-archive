@@ -18,10 +18,14 @@ constexpr unsigned long kDebounceMs = 30;
 constexpr unsigned long kClickSettleMs = 150;
 constexpr int kMaxRowsWaiting = 6;
 
-trackball::Config ballConfig() {
+trackball::Config ballConfig(int speed) {
+  // Slow needs more roll for each move, fast less.
+  static const float kScale[] = {1.6f, 1.0f, 0.6f};
+  const float k = kScale[speed < 0 ? 0 : speed > 2 ? 2 : speed];
   trackball::Config c;
-  c.edges_per_row = TRACKBALL_EDGES_PER_ROW;
-  c.px_per_edge = TRACKBALL_PX_PER_EDGE;
+  c.edges_per_row = TRACKBALL_EDGES_PER_ROW * k;
+  c.edges_per_tab = c.edges_per_tab * k;
+  c.px_per_edge = TRACKBALL_PX_PER_EDGE / k;
   return c;
 }
 
@@ -38,7 +42,7 @@ int16_t take(volatile int16_t& count) {
 
 void TDeckInput::begin(TwoWire& wire) {
   _wire = &wire;
-  _ball = trackball::Filter(ballConfig());
+  _ball = trackball::Filter(ballConfig(_ball_speed));
   const int pins[] = {PIN_TRACKBALL_UP, PIN_TRACKBALL_DOWN, PIN_TRACKBALL_LEFT, PIN_TRACKBALL_RIGHT};
   void (*handlers[])() = {onUp, onDown, onLeft, onRight};
   for (int i = 0; i < 4; i++) {
@@ -64,6 +68,13 @@ int TDeckInput::readKeyboard() {
   if (c == kBackspace || c == 0x7F) return kBackspace;
   if (c >= 0x20 && c < 0x7F) return c;
   return kNone;
+}
+
+void TDeckInput::setBallSpeed(int level) {
+  if (level == _ball_speed) return;
+  _ball_speed = level;
+  _ball = trackball::Filter(ballConfig(level));  // the UI sets panning again on its next loop
+  _rows = 0;
 }
 
 void TDeckInput::pumpBall() {
