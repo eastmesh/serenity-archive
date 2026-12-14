@@ -7,7 +7,10 @@
 #include <TDeckBoard.h>
 #include <helpers/AutoDiscoverRTCClock.h>
 #include <helpers/SensorManager.h>
-#ifdef DISPLAY_CLASS
+#if defined(DISPLAY_CLASS) && defined(TDECK_DEVICE_UI)
+  #include <helpers/ui/tdeck/TDeckDisplay.h>  // the on-device chat: full screen, keyboard and trackball
+  #include <UITask.h>
+#elif defined(DISPLAY_CLASS)
   #include <helpers/ui/ST7789LCDDisplay.h>
   #include <helpers/ui/MomentaryButton.h>
   #include <UITask.h>
@@ -22,7 +25,9 @@ extern EnvironmentSensorManager sensors;
 
 #ifdef DISPLAY_CLASS
   extern DISPLAY_CLASS display;
+  #ifndef TDECK_DEVICE_UI
   extern MomentaryButton user_btn;
+  #endif
   extern UITask ui_task;
 #endif
 

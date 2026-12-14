@@ -49,7 +49,7 @@ None of these builds has been tested on hardware yet. They all compile, except t
 | LilyGo T-Beam (SX1262 or SX1276) | `Tbeam_SX1262_companion_radio_web`<br>`Tbeam_SX1276_companion_radio_web` | ESP32 | 2,000 |  |
 | LilyGo T-Beam 1W | `LilyGo_TBeam_1W_companion_radio_web` | ESP32-S3 | 2,000 |  |
 | LilyGo T-Beam Supreme | `T_Beam_S3_Supreme_SX1262_companion_radio_web` | ESP32-S3 | 2,000 |  |
-| LilyGo T-Deck | `LilyGo_TDeck_companion_radio_web` | ESP32-S3 | 2,000 |  |
+| LilyGo T-Deck | `LilyGo_TDeck_companion_radio_web`<br>`LilyGo_TDeck_keyboard_companion_radio_web` | ESP32-S3 | 2,000 | the `keyboard` build adds [chat on the device](#chat-on-the-t-deck) |
 | LilyGo T-ETH Elite | `LilyGo_TETH_Elite_sx1262_companion_radio_web` | ESP32-S3 | 2,000 |  |
 | LilyGo T-LoRa C6 | `LilyGo_Tlora_C6_companion_radio_web` | ESP32-C6 | 160 |  |
 | LilyGo T-LoRa V2.1-1.6 | `LilyGo_TLora_V2_1_1_6_companion_radio_web` | ESP32 | 160 |  |
@@ -152,6 +152,22 @@ The device can keep its **Serenity-XXXX** network up all the time, alongside you
 Direct messages are marked **Not confirmed** when no acknowledgement arrives and **Failed** when they couldn't be sent. A missing acknowledgement doesn't prove the message wasn't received.
 
 The device's clock is set from network time while it's on your Wi-Fi. On the setup network, the page gives it your browser's time instead.
+
+## Chat on the T-Deck
+
+The `LilyGo_TDeck_keyboard_companion_radio_web` build lets you chat on the T-Deck itself, with its keyboard and trackball, without a phone or browser. It uses the same message history, contacts and channels as the web page, which works alongside it: a message sent from either shows up on both.
+
+The screen has three tabs along the top, **Chats**, **Contacts** and **Device**, with the clock, battery and Wi-Fi state on the right.
+
+- Roll the trackball left or right to change tab, up or down to move through a list, and press it (or Enter) to open what's selected.
+- **Chats** lists every channel and each direct conversation or room server in the history, newest first, with the last message and an unread count. The Chats tab shows the total unread.
+- **Contacts** lists the companions and room servers the radio knows, most recently heard first, with their route and when they were last heard. Opening one starts a direct conversation.
+- In either list, typing searches by name; Backspace removes letters from the search.
+- In a conversation, type and press Enter (or the trackball) to send. The number by the message box is how many bytes are left. Roll up to read earlier messages and right to jump back to the newest; roll left, or press Backspace with the box empty, to go back. Your direct messages show **sending**, **delivered**, **not confirmed** or **failed**.
+- **Device** shows the device name, the web page's address (or the setup network to join), Wi-Fi, radio settings, battery and counts. From there you can send an advert to nearby nodes or across the mesh, set up Wi-Fi (network name, then password; an empty name forgets the network) and run any [CLI](#cli) command, such as `get wifi.status` or `reboot`.
+- New messages light the screen and show for a few seconds at the bottom. The screen goes dark after a minute without a key; any key or trackball move wakes it without acting on it.
+- The screen's fonts only have plain letters, digits and punctuation. Accented letters are shown without their accents, and emoji and other scripts show as a small box. Typing is limited to what the keyboard gives (Alt and Sym for digits and symbols).
+- The touch screen isn't used, and there's no sound. Unread counts start again when the device restarts, as the history does.
 
 ## MeshCore apps
 

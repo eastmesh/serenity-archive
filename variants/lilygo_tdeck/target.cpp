@@ -20,7 +20,9 @@ EnvironmentSensorManager sensors(gps);
 
 #ifdef DISPLAY_CLASS
   DISPLAY_CLASS display;
-  MomentaryButton user_btn(PIN_USER_BTN, 1000, true);
+  #ifndef TDECK_DEVICE_UI
+  MomentaryButton user_btn(PIN_USER_BTN, 1000, true);  // the trackball's button; TDeckInput reads it otherwise
+  #endif
   UITask ui_task(&board, &display);
 #endif
 
