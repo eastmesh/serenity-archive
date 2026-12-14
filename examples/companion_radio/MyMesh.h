@@ -211,6 +211,12 @@ public:
   // CMD_GET_CHANNEL answers), or the name and radio settings (RESP_CODE_SELF_INFO, as CMD_APP_START answers).
   void pushChannelToApp(int idx);
   void pushSelfInfoToApp();
+  // The i'th saved contact, 0 to getNumContacts() - 1, as the apps list them. getContactByIdx counts from the
+  // slots kept at the start of the table for contacts that aren't saved (repeaters and rooms queried or logged
+  // in to): those aren't in the count, and the apps don't list them.
+  bool getSavedContact(int i, ContactInfo& contact) {
+    return i >= 0 && i < getNumContacts() && getContactByIdx(MAX_ANON_CONTACTS + i, contact) && !contact.isEmptySlot();
+  }
   // The e-reader page (MyMeshEink.cpp).
   bool handleEink(int what, const char* query, const char* body, const char* token, char* reply, size_t reply_size,
                   int* status);

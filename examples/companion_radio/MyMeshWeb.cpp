@@ -315,11 +315,12 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     if (offset < 0) offset = 0;
     j.raw("{"); j.key("total"); j.i32(total); j.raw(","); j.key("items"); j.raw("[");
     int idx = offset;
+    bool first = true;
     for (; idx < total; idx++) {
       ContactInfo c;
-      if (!getContactByIdx(idx, c)) continue;
+      if (!getSavedContact(idx, c)) continue;
       size_t m = j.mark();
-      if (idx != offset) j.raw(",");
+      if (!first) j.raw(",");
       j.raw("{"); j.key("key"); j.hex(c.id.pub_key, PUB_KEY_SIZE);
       j.raw(","); j.key("name"); j.str(c.name, sizeof(c.name));
       j.raw(","); j.key("type"); j.u32(c.type);
@@ -328,6 +329,7 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
       j.raw(","); j.key("fav"); j.boolean(c.isFav());
       j.raw("}");
       if (!j.roomFor(0, 32)) { j.rewind(m); break; }
+      first = false;
     }
     j.raw("],"); j.key("next");
     if (idx < total) j.i32(idx); else j.raw("null");

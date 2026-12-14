@@ -635,7 +635,7 @@ struct UITask::State {
     ContactInfo c;
     const int total = mesh->getNumContacts();
     for (int i = 0; i < total && n < MAX_CONTACTS; i++) {
-      if (!mesh->getContactByIdx(i, c)) continue;
+      if (!mesh->getSavedContact(i, c)) continue;
       if (c.type != ADV_TYPE_CHAT && c.type != ADV_TYPE_ROOM) continue;
       ContactRow& r = contacts[n++];
       memcpy(r.key, c.id.pub_key, PUB_KEY_SIZE);
