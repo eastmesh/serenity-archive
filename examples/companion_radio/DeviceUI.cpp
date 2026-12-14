@@ -73,7 +73,6 @@ constexpr int kGap = 4;
 constexpr int kDraftLines = 3;
 constexpr int kMaxLines = 24;      // lines of one message
 constexpr int kMaxDirect = 48;     // direct conversations in the chat list
-constexpr int kMaxReadMarks = 64;
 constexpr int kDeviceActions = 5;
 constexpr int kDeviceRowH = 22;
 // Timeline
@@ -220,6 +219,7 @@ struct ContactRow {
   char name[33];  // screen text
   uint8_t type;
   bool routed;
+  bool fav;
   uint32_t heard;
 };
 
@@ -230,11 +230,6 @@ struct Clip {
   int16_t x;
   int16_t w;
   uint8_t level;
-};
-
-struct ReadMark {
-  uint8_t key[8];
-  uint32_t seq;
 };
 
 int charWidth(void* ctx, char c) {
@@ -394,7 +389,8 @@ int compareConvs(const void* a, const void* b) {
 int compareContacts(const void* a, const void* b) {
   const ContactRow* x = static_cast<const ContactRow*>(a);
   const ContactRow* y = static_cast<const ContactRow*>(b);
-  if (x->heard != y->heard) return x->heard > y->heard ? -1 : 1;  // most recently heard first
+  if (x->fav != y->fav) return x->fav ? -1 : 1;                    // favourites first, as on the web page
+  if (x->heard != y->heard) return x->heard > y->heard ? -1 : 1;  // then most recently heard
   return strcasecmp(x->name, y->name);
 }
 
@@ -416,6 +412,7 @@ struct UITask::State {
   unsigned long next_battery = 0;
   unsigned long contacts_built = 0;
   int contacts_total = -1;  // the radio's contact count when the list was built
+  uint32_t contacts_rev = 0;  // and its contacts change count
   uint32_t status_sig = 0;
   uint16_t battery_mv = 0;
 
@@ -432,9 +429,6 @@ struct UITask::State {
   bool has_sel_conv = false;
   char filter[24] = {0};
 
-  uint32_t channel_read[MAX_GROUP_CHANNELS] = {};
-  ReadMark dm_read[kMaxReadMarks] = {};
-  int dm_read_next = 0;
 
   // The open conversation.
   Conv open = {};
@@ -516,39 +510,10 @@ struct UITask::State {
 
   // ---------- read marks
 
-  // Messages kept from before the device restarted count as read: read marks aren't kept.
-  uint32_t readMark(const Conv& c) const {
-    const uint32_t floor = mesh->farscape.savedSeq();
-    uint32_t seq = 0;
-    if (c.kind == kChannel) {
-      seq = c.channel < MAX_GROUP_CHANNELS ? channel_read[c.channel] : 0;
-    } else {
-      for (int i = 0; i < kMaxReadMarks; i++) {
-        if (dm_read[i].seq != 0 && memcmp(dm_read[i].key, c.key, sizeof(dm_read[i].key)) == 0) {
-          seq = dm_read[i].seq;
-          break;
-        }
-      }
-    }
-    return seq > floor ? seq : floor;
-  }
+  // Read marks are kept on the device and shared with every browser showing the web page.
+  uint32_t readMark(const Conv& c) const { return mesh->farscape.readMark(c.kind == kChannel, c.channel, c.key); }
 
-  void markRead(const Conv& c, uint32_t seq) {
-    if (c.kind == kChannel) {
-      if (c.channel < MAX_GROUP_CHANNELS && channel_read[c.channel] < seq) channel_read[c.channel] = seq;
-      return;
-    }
-    for (int i = 0; i < kMaxReadMarks; i++) {
-      if (dm_read[i].seq != 0 && memcmp(dm_read[i].key, c.key, sizeof(dm_read[i].key)) == 0) {
-        if (dm_read[i].seq < seq) dm_read[i].seq = seq;
-        return;
-      }
-    }
-    ReadMark& m = dm_read[dm_read_next];
-    dm_read_next = (dm_read_next + 1) % kMaxReadMarks;
-    memcpy(m.key, c.key, sizeof(m.key));
-    m.seq = seq;
-  }
+  void markRead(const Conv& c, uint32_t seq) { mesh->farscape.markRead(c.kind == kChannel, c.channel, c.key, seq); }
 
   // ---------- conversations
 
@@ -629,15 +594,15 @@ struct UITask::State {
     conv_count = n;
   }
 
-  // Companions and room servers, most recently heard first.
+  // Every saved contact, as the web page and the apps list them: favourites first, then most recently heard.
   void buildContacts() {
     int n = 0;
     ContactInfo c;
     const int total = mesh->getNumContacts();
     for (int i = 0; i < total && n < MAX_CONTACTS; i++) {
       if (!mesh->getSavedContact(i, c)) continue;
-      if (c.type != ADV_TYPE_CHAT && c.type != ADV_TYPE_ROOM) continue;
       ContactRow& r = contacts[n++];
+      r.fav = c.isFav();
       memcpy(r.key, c.id.pub_key, PUB_KEY_SIZE);
       screenText(c.name, r.name, sizeof(r.name));
       r.type = c.type;
@@ -648,6 +613,7 @@ struct UITask::State {
     contact_count = n;
     contacts_built = millis();
     contacts_total = total;
+    contacts_rev = mesh->farscape.contactsRev();
   }
 
   int totalUnread() const {
@@ -1898,6 +1864,11 @@ struct UITask::State {
         openConv(convs[visible[s]]);
       } else if (screen == kContacts && s < visible_count) {
         const ContactRow& r = contacts[visible[s]];
+        if (r.type != ADV_TYPE_CHAT && r.type != ADV_TYPE_ROOM) {
+          showToast(r.type == ADV_TYPE_REPEATER ? "Repeaters can't be messaged" : "Sensors can't be messaged", kMuted,
+                    2500);
+          return;
+        }
         Conv c;
         memset(&c, 0, sizeof(c));
         c.kind = r.type == ADV_TYPE_ROOM ? kRoom : kDm;
@@ -2603,7 +2574,10 @@ struct UITask::State {
   }
 
   void drawContacts(Adafruit_GFX& g) {
-    if (millis() - contacts_built > 5000 || contacts_total != mesh->getNumContacts()) buildContacts();
+    if (millis() - contacts_built > 5000 || contacts_total != mesh->getNumContacts() ||
+        contacts_rev != mesh->farscape.contactsRev()) {
+      buildContacts();
+    }
     filterList();
     if (visible_count == 0) {
       if (filter[0] != 0) drawEmpty(g, "No contacts match", nullptr);
@@ -2617,7 +2591,9 @@ struct UITask::State {
       if (vi == sel[kContacts]) g.fillRect(0, y, W, row_h, kSelected);
       addHit(0, y, W, row_h, kHitRow, vi);
       const int tb = y + 3 + title.ascent;
-      drawClipped(g, title.font, 8, tb, c.name, W - 16, kText);
+      int nx = 8;
+      if (c.fav) nx = drawText(g, title.font, nx, tb, "*", kWarn) + 4;  // the fonts have no star
+      drawClipped(g, title.font, nx, tb, c.name, W - 8 - nx, kText);
       char line[64];
       char heard[24] = "";
       if (c.heard >= kMinSaneEpoch && t >= c.heard) {
@@ -2626,8 +2602,9 @@ struct UITask::State {
         else if (ago < 86400) snprintf(heard, sizeof(heard), ", heard %luh ago", (unsigned long)(ago / 3600));
         else snprintf(heard, sizeof(heard), ", heard %lud ago", (unsigned long)(ago / 86400));
       }
-      snprintf(line, sizeof(line), "%s, %s%s", c.type == ADV_TYPE_ROOM ? "Room server" : "Companion",
-               c.routed ? "direct route" : "flood", heard);
+      const char* kind = c.type == ADV_TYPE_ROOM ? "Room server" : c.type == ADV_TYPE_REPEATER ? "Repeater"
+                         : c.type == ADV_TYPE_SENSOR ? "Sensor" : "Companion";
+      snprintf(line, sizeof(line), "%s, %s%s", kind, c.routed ? "direct route" : "flood", heard);
       drawClipped(g, meta.font, 8, tb + meta.line + 4, line, W - 16, kMuted);
       g.drawFastHLine(8, y + row_h - 1, W - 16, kBar);
     }
@@ -2956,6 +2933,8 @@ struct UITask::State {
     sig = sig * 31 + (net.isWifiConnected() ? 1 : 0) + (net.isSetupApActive() ? 2 : 0);
     sig = sig * 31 + mesh->farscape.latestRev();
     sig = sig * 31 + mesh->farscape.configRev();  // channels or settings changed, here, on the web page or in an app
+    sig = sig * 31 + mesh->farscape.contactsRev();
+    sig = sig * 31 + mesh->farscape.readRev();    // read in a browser
     sig = sig * 31 + mesh->getNumContacts();
     sig = sig * 31 + (touch.found() ? 1 : 0) + (input.hasKeyboard() ? 2 : 0);
     if (screen == kTimeline && tl_live) sig = sig * 31 + t / (tl_secs / lane_w + 1);  // follow the clock

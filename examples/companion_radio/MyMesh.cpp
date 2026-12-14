@@ -2106,6 +2106,9 @@ static bool save_filter(const ContactInfo& c) {
 
 void MyMesh::saveContacts() {
   _store->saveContacts(this, save_filter);
+#if defined(FARSCAPE_WEB)
+  farscape.noteContactsChange();
+#endif
 }
 
 void MyMesh::enterCLIRescue() {

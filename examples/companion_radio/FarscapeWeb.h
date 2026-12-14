@@ -85,6 +85,24 @@ public:
   // page and the screen can tell when to read them again.
   uint32_t configRev() const { return _cfg_rev; }
   void noteConfigChange() { _cfg_rev++; }
+  // Counts saves of the contacts (added, removed, renamed, a favourite, a new path or advert), by anyone.
+  uint32_t contactsRev() const { return _contacts_rev; }
+  void noteContactsChange() { _contacts_rev++; }
+
+  // Read marks, shared by every browser and the device's screen: the newest message seq read in a channel slot or a
+  // direct conversation (by the contact's key). Kept in flash with the history.
+  static constexpr int kReadMarks = 64;
+  uint32_t readMark(bool channel, uint8_t channel_idx, const uint8_t* peer) const;
+  // Moves a mark forward (never back). Returns true when it moved.
+  bool markRead(bool channel, uint8_t channel_idx, const uint8_t* peer, uint32_t seq);
+  uint32_t readRev() const { return _read_rev; }
+  // Messages up to here count as read everywhere: the history kept from before an update that brought read marks.
+  uint32_t readFloor() const { return _read_floor; }
+  struct ReadMark {
+    uint8_t key[8];
+    uint32_t seq;
+  };
+  const ReadMark* directReadMarks() const { return _read_dm; }
   int historyCapacity() const { return _capacity; }
   int historyCount() const { return _count; }
   const FarscapeMsg* historyAt(int i) const;  // 0 = oldest
@@ -131,6 +149,8 @@ private:
   void loadHistory();
   void saveHistory();
   bool createHistoryFile(uint32_t slots);
+  void loadReadMarks();
+  void saveReadMarks();
 
   FILESYSTEM* _fs;
   MyMesh* _mesh;
@@ -143,6 +163,13 @@ private:
   uint32_t _seq;
   uint32_t _rev;
   uint32_t _cfg_rev;
+  uint32_t _contacts_rev = 0;
+  uint32_t _read_ch[MAX_GROUP_CHANNELS] = {};
+  ReadMark _read_dm[kReadMarks] = {};
+  uint32_t _read_rev = 0;
+  uint32_t _read_floor = 0;
+  bool _read_dirty = false;
+  unsigned long _read_changed = 0;
   uint32_t _saved_rev = 0;      // changes up to here are in flash
   uint32_t _saved_slots = 0;    // messages the file holds (0: not kept)
   uint32_t _loaded_seq = 0;

@@ -15,6 +15,9 @@ namespace {
 constexpr const char* kPasswordFile = "/farscape_web";
 constexpr const char* kTimeZoneFile = "/farscape_tz";
 constexpr const char* kHistoryFile = "/farscape_history";
+constexpr const char* kReadFile = "/farscape_read";
+constexpr uint32_t kReadMagic = 0x31445246;    // "FRD1"
+constexpr unsigned long kReadSaveMs = 3000;    // read marks are written this long after they last moved
 constexpr uint32_t kHistoryMagic = 0x31485346;  // "FSH1"
 constexpr unsigned long kHistorySaveMs = 400;   // changes are written this long after they happen, at most
 constexpr uint32_t kHistoryMinSlots = 32;
@@ -91,6 +94,7 @@ void FarscapeWeb::begin(FILESYSTEM* fs, MyMesh* mesh, const char* legacy_ssid, c
     Serial.println("[FARSCAPE] no memory for message history");
   }
   loadHistory();
+  loadReadMarks();
 
   _job_mutex = xSemaphoreCreateMutex();
   _submit_mutex = xSemaphoreCreateMutex();
@@ -118,6 +122,7 @@ void FarscapeWeb::loop() {
   _web.loop();
   runPendingJob();
   if (_rev != _saved_rev && millis() - _last_save >= kHistorySaveMs) saveHistory();
+  if (_read_dirty && millis() - _read_changed >= kReadSaveMs) saveReadMarks();
 
   // Unconfirmed direct messages stop waiting once their deadline passes.
   const uint32_t now_ms = millis();
@@ -407,6 +412,81 @@ void FarscapeWeb::saveHistory() {
   }
   f.close();
   _saved_rev = _rev;
+}
+
+// ---------- read marks
+
+uint32_t FarscapeWeb::readMark(bool channel, uint8_t channel_idx, const uint8_t* peer) const {
+  uint32_t seq = 0;
+  if (channel) {
+    seq = channel_idx < MAX_GROUP_CHANNELS ? _read_ch[channel_idx] : 0;
+  } else {
+    for (int i = 0; i < kReadMarks; i++) {
+      if (_read_dm[i].seq != 0 && memcmp(_read_dm[i].key, peer, sizeof(_read_dm[i].key)) == 0) {
+        seq = _read_dm[i].seq;
+        break;
+      }
+    }
+  }
+  return seq > _read_floor ? seq : _read_floor;
+}
+
+bool FarscapeWeb::markRead(bool channel, uint8_t channel_idx, const uint8_t* peer, uint32_t seq) {
+  if (seq == 0 || seq > _seq) return false;
+  uint32_t* slot = nullptr;
+  if (channel) {
+    if (channel_idx >= MAX_GROUP_CHANNELS) return false;
+    slot = &_read_ch[channel_idx];
+  } else {
+    int oldest = 0;
+    for (int i = 0; i < kReadMarks && slot == nullptr; i++) {
+      if (_read_dm[i].seq != 0 && memcmp(_read_dm[i].key, peer, sizeof(_read_dm[i].key)) == 0) slot = &_read_dm[i].seq;
+      else if (_read_dm[i].seq < _read_dm[oldest].seq) oldest = i;
+    }
+    if (slot == nullptr) {
+      // a new conversation: in place of the one read longest ago
+      memcpy(_read_dm[oldest].key, peer, sizeof(_read_dm[oldest].key));
+      _read_dm[oldest].seq = 0;
+      slot = &_read_dm[oldest].seq;
+    }
+  }
+  if (*slot >= seq) return false;
+  *slot = seq;
+  _read_rev++;
+  _read_dirty = true;
+  _read_changed = millis();
+  return true;
+}
+
+void FarscapeWeb::loadReadMarks() {
+  // Marks are message seqs, which only mean something with the history they were read in: kept with its boot id.
+  // Without them (the first start with read marks), what the history kept counts as read.
+  _read_floor = _loaded_seq;
+  if (_fs == nullptr || _saved_slots == 0 || !_fs->exists(kReadFile)) return;
+  File f = _fs->open(kReadFile, "r");
+  if (!f) return;
+  uint32_t head[3];
+  if (f.read(reinterpret_cast<uint8_t*>(head), sizeof(head)) == sizeof(head) && head[0] == kReadMagic &&
+      head[1] == _boot_id && head[2] == (uint32_t)MAX_GROUP_CHANNELS &&
+      f.size() == sizeof(head) + sizeof(_read_ch) + sizeof(_read_dm) + sizeof(_read_floor)) {
+    f.read(reinterpret_cast<uint8_t*>(_read_ch), sizeof(_read_ch));
+    f.read(reinterpret_cast<uint8_t*>(_read_dm), sizeof(_read_dm));
+    f.read(reinterpret_cast<uint8_t*>(&_read_floor), sizeof(_read_floor));
+  }
+  f.close();
+}
+
+void FarscapeWeb::saveReadMarks() {
+  _read_dirty = false;
+  if (_fs == nullptr || _saved_slots == 0) return;
+  File f = _fs->open(kReadFile, "w");
+  if (!f) return;
+  const uint32_t head[3] = {kReadMagic, _boot_id, (uint32_t)MAX_GROUP_CHANNELS};
+  f.write(reinterpret_cast<const uint8_t*>(head), sizeof(head));
+  f.write(reinterpret_cast<const uint8_t*>(_read_ch), sizeof(_read_ch));
+  f.write(reinterpret_cast<const uint8_t*>(_read_dm), sizeof(_read_dm));
+  f.write(reinterpret_cast<const uint8_t*>(&_read_floor), sizeof(_read_floor));
+  f.close();
 }
 
 // ---------- password

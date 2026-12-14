@@ -170,7 +170,7 @@ The screen has four tabs along the top, **Timeline**, **Chats**, **Contacts** an
 - **Quick settings:** hold the trackball down for half a second on any screen, or tap the clock and battery at the top right, for screen brightness, the keyboard light, turning the screen off and the rest of Settings. Roll to choose, roll sideways (or tap **-** and **+**) to change, and hold the trackball again, press Backspace or tap outside to close. A short click acts when the trackball is let go.
 - Elsewhere, tap a tab to go to it and tap anything in a list to open it, or roll the trackball left or right to change tab (one tab a roll) (left from Chats goes back to the Timeline), up or down to move through a list, and press it (or Enter) to open what's selected.
 - **Chats** lists every channel and each direct conversation or room server in the history, newest first, with the last message and an unread count. The Chats tab shows the total unread.
-- **Contacts** lists the companions and room servers the radio knows, most recently heard first, with their route and when they were last heard. Opening one starts a direct conversation.
+- **Contacts** lists every contact the radio holds, as the page and the apps do: favourites (marked **\***) first, then the most recently heard, each with its type, route and when it was last heard. Opening a companion or room server starts a direct conversation; repeaters and sensors can't be messaged.
 - In either list, typing searches by name; Backspace removes letters from the search. Drag the list to scroll it.
 - In a conversation, type and press Enter (or the trackball) to send. The number by the message box is how many bytes are left. Roll up to read earlier messages and right to jump back to the newest; roll left, or press Backspace with the box empty, to go back. Drag the messages to scroll, tap **Send** to send and the arrow at the top left to go back. Your direct messages show **sending**, **delivered**, **not confirmed** or **failed**.
 - **Device** shows the device name, the web page's address (or the setup network to join), Wi-Fi, radio settings, battery and counts. From there you can send an advert to nearby nodes or across the mesh, set up Wi-Fi (network name, then password; an empty name forgets the network), run any [CLI](#cli) command, such as `get wifi.status` or `reboot`, and open **Settings**.
@@ -201,6 +201,13 @@ Contacts, channels and settings are stored once on the radio, so the page, the T
 - A contact added or removed on the page shows up in a connected app straight away.
 - A channel added or removed on the page is sent to a connected app the way the radio answers an app asking for that channel, and changes to the name, radio settings (including a T-Deck radio preset) and automatic contact saving are sent the way the radio describes itself when an app connects. MeshCore's companion protocol has no notice made for these, so how an app shows them is up to the app: MeshCore Open shows new channels and settings straight away but keeps listing a removed channel until it reconnects. Reconnecting the app always brings it up to date.
 - Channels, settings and contacts changed in an app show on the page within a few seconds, and on the T-Deck's screen within a second.
+- What has been read is kept on the radio too, so every browser and the T-Deck's screen show the same unread counts: reading a chat in one clears it in the others within a few seconds. The MeshCore apps keep their own unread counts.
+
+Messages work differently. Each app keeps its own message list, and the companion protocol only hands an app the messages the radio receives, so:
+
+- messages received while an app is connected or collected later reach the app, the page and the T-Deck's screen alike;
+- messages sent from an app show on the page and the T-Deck's screen;
+- messages sent from the page or the T-Deck's screen don't show in an app, as the protocol has no way to tell an app about a message another client sent. Replies to them do.
 
 ## CLI
 

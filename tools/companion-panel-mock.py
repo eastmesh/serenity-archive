@@ -33,6 +33,9 @@ dev = {
     "boot": random.randint(1, 2**31),
     "rev": 0,
     "cfg": 0,             # bumped when the channels or settings are saved, by anyone (MyMesh::saveChannels/savePrefs)
+    "ctr": 0,             # bumped when the contacts are saved (MyMesh::saveContacts)
+    "rd": 0,              # read marks shared by every browser and the device's screen (FarscapeWeb::markRead)
+    "reads": {"floor": 0, "c": {}, "d": {}},
     "seq": 0,
     "name": "Serenity Test",
     "key": hashlib.sha256(b"self").hexdigest(),
@@ -535,6 +538,12 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 where, page = eink_post(form)
             return self.redirect(where) if where else self.send(200, page, "text/html; charset=utf-8")
+        if url.path == "/mock/app-rename":
+            # mock only: a MeshCore app renames the first contact (CMD_ADD_UPDATE_CONTACT), with no sign-in
+            with lock:
+                CONTACTS[0]["name"] = body.decode() or "Renamed"
+                dev["ctr"] += 1
+            return self.send(200, {"ok": True})
         if url.path == "/mock/app-channel":
             # mock only: a MeshCore app sets a channel (CMD_SET_CHANNEL), with no sign-in, for checking the page picks it up
             with lock:
@@ -650,7 +659,20 @@ class Handler(BaseHTTPRequestHandler):
                 items = items[:25]
                 cursor = items[-1]["rev"] if items else since
                 return self.send(200, {"boot": dev["boot"], "rev": dev["rev"], "cfg": dev["cfg"],
-                                       "contacts": len(CONTACTS), "items": items, "cursor": cursor, "more": more})
+                                       "contacts": len(CONTACTS), "ctr": dev["ctr"], "rd": dev["rd"],
+                                       "items": items, "cursor": cursor, "more": more})
+            if not post and op == "reads":
+                return self.send(200, dict(dev["reads"], rev=dev["rd"]))
+            if post and op == "read":
+                to, seq = arg("to", ""), int(arg("seq", "0") or 0)
+                if not to or seq <= 0:
+                    return self.send(400, {"error": "missing conversation or seq"})
+                if seq <= dev["seq"]:
+                    marks, k = (dev["reads"]["c"], to[1:]) if to[0] == "c" else (dev["reads"]["d"], to[1:17])
+                    if marks.get(k, 0) < seq:
+                        marks[k] = seq
+                        dev["rd"] += 1
+                return self.send(200, {"ok": True, "rd": dev["rd"]})
             if post and op == "send":
                 to = arg("to", "")
                 text = body.decode("utf-8")
@@ -694,12 +716,14 @@ class Handler(BaseHTTPRequestHandler):
                 if len(CONTACTS) >= MAX_CONTACTS:
                     return self.send(409, {"error": "the contact list is full"})
                 CONTACTS.append({"key": key, "name": name, "type": int(typ), "heard": 0, "direct": False, "fav": False})
+                dev["ctr"] += 1
                 return self.send(200, {"ok": True})
             if post and op == "contact-remove":
                 key = (arg("key") or "").lower()
                 if not any(c["key"] == key for c in CONTACTS):
                     return self.send(404, {"error": "no such contact"})
                 CONTACTS[:] = [c for c in CONTACTS if c["key"] != key]
+                dev["ctr"] += 1
                 return self.send(200, {"ok": True})
             if post and op == "history-clear":
                 to = arg("to", "")

@@ -345,6 +345,8 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     // so the page reads the channels, settings and contacts again when an app (or the device's screen) changes them
     j.raw(","); j.key("cfg"); j.u32(farscape.configRev());
     j.raw(","); j.key("contacts"); j.i32(getNumContacts());
+    j.raw(","); j.key("ctr"); j.u32(farscape.contactsRev());
+    j.raw(","); j.key("rd"); j.u32(farscape.readRev());
     j.raw(","); j.key("items"); j.raw("[");
     bool more = false;
     bool first = true;
@@ -392,8 +394,61 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     return true;
   }
 
+  if (!is_post && strcmp(op, "reads") == 0) {
+    // The read marks the device keeps for every browser and its screen: {"rev":n,"c":{"<slot>":seq},"d":{"<16 hex
+    // digits of the key>":seq}}
+    j.raw("{"); j.key("rev"); j.u32(farscape.readRev());
+    j.raw(","); j.key("floor"); j.u32(farscape.readFloor());  // everything up to here counts as read
+    j.raw(","); j.key("c"); j.raw("{");
+    bool first = true;
+    for (int i = 0; i < MAX_GROUP_CHANNELS; i++) {
+      const uint32_t seq = farscape.readMark(true, (uint8_t)i, nullptr);
+      if (seq == 0) continue;
+      if (!first) j.raw(",");
+      first = false;
+      char k[8];
+      snprintf(k, sizeof(k), "%d", i);
+      j.key(k); j.u32(seq);
+    }
+    j.raw("},"); j.key("d"); j.raw("{");
+    first = true;
+    const FarscapeWeb::ReadMark* dm = farscape.directReadMarks();
+    for (int i = 0; i < FarscapeWeb::kReadMarks; i++) {
+      if (dm[i].seq == 0) continue;
+      if (!first) j.raw(",");
+      first = false;
+      char k[17];
+      mesh::Utils::toHex(k, dm[i].key, sizeof(dm[i].key));
+      j.key(k); j.u32(dm[i].seq);
+    }
+    j.raw("}}");
+    return true;
+  }
+
   if (!is_post) {
     return false;
+  }
+
+  if (strcmp(op, "read") == 0) {
+    // ?to=c<slot>|d<64 hex digits>&seq=<the newest message seen>
+    char to[72], v[12];
+    uint32_t seq = queryValue(query, "seq", v, sizeof(v)) ? strtoul(v, nullptr, 10) : 0;
+    if (!queryValue(query, "to", to, sizeof(to)) || seq == 0) {
+      error(j, status, 400, "missing conversation or seq");
+      return true;
+    }
+    if (to[0] == 'c' && to[1] != 0) {
+      farscape.markRead(true, (uint8_t)atoi(&to[1]), nullptr, seq);
+    } else {
+      uint8_t key[PUB_KEY_SIZE];
+      if (to[0] != 'd' || strlen(&to[1]) != 2 * PUB_KEY_SIZE || !mesh::Utils::fromHex(key, PUB_KEY_SIZE, &to[1])) {
+        error(j, status, 400, "bad conversation");
+        return true;
+      }
+      farscape.markRead(false, 0, key, seq);
+    }
+    j.raw("{\"ok\":true,\"rd\":"); j.u32(farscape.readRev()); j.raw("}");
+    return true;
   }
 
   if (strcmp(op, "send") == 0) {

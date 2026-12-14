@@ -346,6 +346,35 @@ nav button[aria-pressed=true]{background:var(--active)}
   var byId = {};
   store.msgs.forEach(function (m) { byId[m.id] = m; });
 
+  // ---------- read marks the device keeps for every browser and its own screen (T-Deck)
+  var devRead = { floor: 0, c: {}, d: {} }, devReadRev = -1;
+  // A message's seq on the device, while it's the history this browser follows; 0 for an older one.
+  function msgSeq(m) {
+    var i = m.id.indexOf(":");
+    return m.id.slice(0, i) === String(store.boot) ? +m.id.slice(i + 1) : 0;
+  }
+  function devMark(key) {
+    var v = key.charAt(0) === "c" ? devRead.c[key.slice(2)] : devRead.d[key.slice(2, 18)];
+    return Math.max(v || 0, devRead.floor || 0);
+  }
+  function readOnDevice(m, key) { var q = msgSeq(m); return q > 0 && q <= devMark(key); }
+  function loadReads() {
+    return apiJson("reads").then(function (r) {
+      devRead = r;
+      devReadRev = r.rev;
+      renderConversations();
+      renderTimeline();
+    }).catch(function () {});
+  }
+  // Tell the device (and so the other browsers and the screen) that a conversation is read up to its newest message.
+  function sendRead(key) {
+    var seq = 0;
+    store.msgs.forEach(function (m) { if (convKey(m) === key) seq = Math.max(seq, msgSeq(m)); });
+    if (!seq || seq <= devMark(key)) return;
+    if (key.charAt(0) === "c") devRead.c[key.slice(2)] = seq; else devRead.d[key.slice(2, 18)] = seq;
+    apiJson("read", { to: key.replace(":", ""), seq: seq }, "").then(function (r) { devReadRev = r.rd; }).catch(function () {});
+  }
+
   // ---------- device API
   function api(path, opts) {
     opts = opts || {};
@@ -382,6 +411,7 @@ nav button[aria-pressed=true]{background:var(--active)}
   var contacts = {};         // key hex -> contact
   var contactList = [];
   var contactsAt = 0;          // when the contacts were last read from the radio
+  var contactsRev = -1;        // the radio's contacts change count then
   var current = null;        // conversation key: "c:<slot>" or "d:<key hex>"
   var online = true;
 
@@ -551,7 +581,11 @@ nav button[aria-pressed=true]{background:var(--active)}
       if (changed) { persist(); renderConversations(); if (current) renderMessages(); renderTimeline(); }
       // channels or settings changed by a MeshCore app, the device's screen or another browser
       if (state && r.cfg != null && r.cfg !== state.cfg) { state.cfg = r.cfg; loadState(); }
-      if (contactsAt && r.contacts != null && r.contacts !== contactList.length && Date.now() - contactsAt > 5000) loadContacts();
+      // contacts added, removed or changed (renamed, a favourite, a new route or advert) in an app or on the radio
+      if (contactsAt && r.ctr != null && r.ctr !== contactsRev && Date.now() - contactsAt > 8000) { contactsRev = r.ctr; loadContacts(); }
+      else if (contactsAt && r.contacts != null && r.contacts !== contactList.length && Date.now() - contactsAt > 5000) loadContacts();
+      // read on the device's screen or in another browser
+      if (r.rd != null && r.rd !== devReadRev) { devReadRev = r.rd; loadReads(); }
       setPill();
       polling = false;
       if (r.more) return poll();
@@ -568,7 +602,7 @@ nav button[aria-pressed=true]{background:var(--active)}
       if (m.ch != null && state && !state.channels.some(function (c) { return c.i === m.ch; })) return;
       var c = ensure(k);
       c.last = m;
-      if (!m.out && m.n > (store.lastSeen[k] || 0) && k !== current) c.unread++;
+      if (!m.out && m.n > (store.lastSeen[k] || 0) && k !== current && !readOnDevice(m, k)) c.unread++;
     });
     if (current && !map[current]) ensure(current);
     var list = Object.keys(map).map(function (k) { return map[k]; });
@@ -696,7 +730,7 @@ nav button[aria-pressed=true]{background:var(--active)}
     }
   }
   function markAllRead() {
-    conversations().forEach(function (c) { if (c.last) store.lastSeen[c.key] = c.last.n; });
+    conversations().forEach(function (c) { if (c.last) { store.lastSeen[c.key] = c.last.n; sendRead(c.key); } });
     persist();
     renderConversations();
   }
@@ -797,6 +831,7 @@ nav button[aria-pressed=true]{background:var(--active)}
     if (jump || atBottom) box.scrollTop = box.scrollHeight;
     var maxN = list.length ? list[list.length - 1].n : 0;
     if (maxN > (store.lastSeen[current] || 0)) { store.lastSeen[current] = maxN; persist(); }
+    if (!document.hidden) sendRead(current);
   }
   function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).catch(function () { fallbackCopy(text); }); }
