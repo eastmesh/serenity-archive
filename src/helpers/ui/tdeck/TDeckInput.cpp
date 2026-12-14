@@ -10,29 +10,35 @@ void IRAM_ATTR onDown() { g_down++; }
 void IRAM_ATTR onLeft() { g_left++; }
 void IRAM_ATTR onRight() { g_right++; }
 
-// Each step of the ball gives two edges; one step is one move.
-constexpr int kEdgesPerStep = 2;
 constexpr unsigned long kKeyboardPollMs = 20;
 constexpr unsigned long kKeyboardBackoffMs = 2000;
 constexpr int kMissesBeforeBackoff = 100;  // two seconds of polling
 constexpr unsigned long kDebounceMs = 30;
+// Pressing the ball can roll it a little: movement this soon after a press or release is ignored.
+constexpr unsigned long kClickSettleMs = 150;
+constexpr int kMaxRowsWaiting = 6;
 
-// Takes one step from a counter, if it has one.
-bool takeStep(volatile int16_t& count) {
-  bool step = false;
+trackball::Config ballConfig() {
+  trackball::Config c;
+  c.edges_per_row = TRACKBALL_EDGES_PER_ROW;
+  c.px_per_edge = TRACKBALL_PX_PER_EDGE;
+  return c;
+}
+
+// Takes and clears a counter.
+int16_t take(volatile int16_t& count) {
   noInterrupts();
-  if (count >= kEdgesPerStep) {
-    count -= kEdgesPerStep;
-    step = true;
-  }
+  const int16_t n = count;
+  count = 0;
   interrupts();
-  return step;
+  return n;
 }
 
 }  // namespace
 
 void TDeckInput::begin(TwoWire& wire) {
   _wire = &wire;
+  _ball = trackball::Filter(ballConfig());
   const int pins[] = {PIN_TRACKBALL_UP, PIN_TRACKBALL_DOWN, PIN_TRACKBALL_LEFT, PIN_TRACKBALL_RIGHT};
   void (*handlers[])() = {onUp, onDown, onLeft, onRight};
   for (int i = 0; i < 4; i++) {
@@ -60,17 +66,33 @@ int TDeckInput::readKeyboard() {
   return kNone;
 }
 
+void TDeckInput::pumpBall() {
+  const unsigned long now = millis();
+  const int up = take(g_up), down = take(g_down), left = take(g_left), right = take(g_right);
+  if (now - _click_changed < kClickSettleMs) _ball.update(0, 0, 0, 0, now);
+  else _ball.update(up, down, left, right, now);
+  _rows += _ball.takeRows();
+  if (_rows > kMaxRowsWaiting) _rows = kMaxRowsWaiting;  // never run on far after the ball stops
+  if (_rows < -kMaxRowsWaiting) _rows = -kMaxRowsWaiting;
+}
+
 int TDeckInput::read() {
   // The button (active low), debounced; reported when pressed.
   const bool down = digitalRead(PIN_TRACKBALL_CLICK) == LOW;
   if (down != _click_down && millis() - _click_changed > kDebounceMs) {
     _click_down = down;
     _click_changed = millis();
+    _ball.reset();
+    _rows = 0;
     if (down) return kClick;
   }
-  if (takeStep(g_up)) return kUp;
-  if (takeStep(g_down)) return kDown;
-  if (takeStep(g_left)) return kLeft;
-  if (takeStep(g_right)) return kRight;
+  pumpBall();
+  if (_rows != 0) {
+    const int dir = _rows > 0 ? 1 : -1;
+    _rows -= dir;
+    return dir > 0 ? kDown : kUp;
+  }
+  const int tab = _ball.takeTab();
+  if (tab != 0) return tab > 0 ? kRight : kLeft;
   return readKeyboard();
 }

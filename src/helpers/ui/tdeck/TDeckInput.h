@@ -9,6 +9,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+#include "Trackball.h"
+
 #ifndef PIN_TRACKBALL_UP
   #define PIN_TRACKBALL_UP 3
 #endif
@@ -23,6 +25,13 @@
 #endif
 #ifndef PIN_TRACKBALL_CLICK
   #define PIN_TRACKBALL_CLICK 0
+#endif
+// How far the ball rolls for one row, and how far panning goes, at a slow roll (see Trackball.h).
+#ifndef TRACKBALL_EDGES_PER_ROW
+  #define TRACKBALL_EDGES_PER_ROW 4
+#endif
+#ifndef TRACKBALL_PX_PER_EDGE
+  #define TRACKBALL_PX_PER_EDGE 1.5f
 #endif
 #ifndef TDECK_KEYBOARD_ADDR
   #define TDECK_KEYBOARD_ADDR 0x55
@@ -47,8 +56,16 @@ public:
   int read();
   bool hasKeyboard() const { return _keyboard_seen; }
 
+  // While on, sideways rolls pan smoothly (takePan) instead of giving kLeft and kRight.
+  void setPanning(bool on) { _ball.setPanning(on); }
+  // Pixels to pan since the last call; positive is the ball rolled right.
+  float takePan() { return _ball.takePan(); }
+  // The ball is rolling, or a pan is still easing or gliding: worth drawing again soon.
+  bool ballMoving() const { return _ball.moving(); }
+
 private:
   int readKeyboard();
+  void pumpBall();
 
   TwoWire* _wire = nullptr;
   bool _keyboard_seen = false;
@@ -56,4 +73,6 @@ private:
   unsigned long _next_poll = 0;
   bool _click_down = false;
   unsigned long _click_changed = 0;
+  trackball::Filter _ball;
+  int _rows = 0;  // rows taken from the ball and not yet handed out
 };

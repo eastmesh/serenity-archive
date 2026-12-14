@@ -320,6 +320,7 @@ struct UITask::State {
   uint32_t tl_detail_seq = 0;
   uint32_t tl_start = 0;
   bool tl_live = true;
+  float tl_pan_frac = 0;    // seconds of trackball panning not yet applied to tl_start
   int tl_first = 0;         // first row on screen
   Conv tl_target = {};
   bool has_tl_target = false;
@@ -701,6 +702,26 @@ struct UITask::State {
     tl_live = dir > 0 && tl_start + (uint32_t)(span * kLiveAt) >= t;
   }
 
+  // Smooth panning from the trackball: rolled right (positive) moves forward in time.
+  void panBy(float px) {
+    const uint32_t t = now();
+    if (tl_live && px >= 0) {
+      tl_pan_frac = 0;
+      return;  // already showing the newest
+    }
+    const float secs = px * (float)tl_secs / kLaneW + tl_pan_frac;
+    const int32_t whole = (int32_t)secs;
+    tl_pan_frac = secs - (float)whole;
+    if (whole == 0) return;
+    tl_start = timelineStart(t) + whole;
+    tl_live = false;
+    if (tl_start + (uint32_t)(tl_secs * kLiveAt) >= t) {
+      tl_live = true;  // back at the newest messages: follow them again
+      tl_pan_frac = 0;
+    }
+    dirty = true;
+  }
+
   void setSpan(uint32_t secs, uint32_t mid) {
     secs = secs < kMinSpan ? kMinSpan : secs > kMaxSpan ? kMaxSpan : secs;
     if (!tl_live) tl_start = mid - secs / 2;  // keep the middle where it is
@@ -823,11 +844,13 @@ struct UITask::State {
   }
 
   void defaultCalibration() {
-    // The controller reports the panel upright (240 x 320); the screen is turned to landscape.
-#if DISPLAY_ROTATION == 1
-    const float c[6] = {0, 1, 0, -1, 0, H - 1};
-#else
+    // The controller reports the panel upright (240 x 320); the screen is turned to landscape. With
+    // the panel at rotation 3 (LilyGo's own examples' landscape) x follows the long axis and y runs
+    // against the short one; rotation 1 is the same turned round.
+#if defined(DISPLAY_ROTATION) && DISPLAY_ROTATION == 1
     const float c[6] = {0, -1, W - 1, 1, 0, 0};
+#else
+    const float c[6] = {0, 1, 0, -1, 0, H - 1};
 #endif
     memcpy(cal, c, sizeof(cal));
   }
@@ -1732,7 +1755,11 @@ struct UITask::State {
       }
     }
     drawTabs(g);
-    drawFooter(g, "Tap, or roll and click  < >: tabs");
+    // What input the device found, to tell a missing part from a fault in the screen.
+    char hint[64];
+    snprintf(hint, sizeof(hint), "Touch: %s   Keyboard: %s", touch.found() ? "ready" : "not found",
+             input.hasKeyboard() ? "ready" : "not heard yet");
+    drawFooter(g, hint);
   }
 
   // Lays out one message into text/lines. Returns its bubble's size.
@@ -1980,6 +2007,7 @@ struct UITask::State {
     sig = sig * 31 + (net.isWifiConnected() ? 1 : 0) + (net.isSetupApActive() ? 2 : 0);
     sig = sig * 31 + mesh->farscape.latestRev();
     sig = sig * 31 + mesh->getNumContacts();
+    sig = sig * 31 + (touch.found() ? 1 : 0) + (input.hasKeyboard() ? 2 : 0);
     if (screen == kTimeline && tl_live) sig = sig * 31 + t / (tl_secs / kLaneW + 1);  // follow the clock
     return sig;
   }
@@ -2078,6 +2106,8 @@ void UITask::loop() {
   State& s = *_s;
   const unsigned long now_ms = millis();
 
+  // On the Timeline, rolling sideways slides through time; elsewhere it changes tab.
+  s.input.setPanning(s.screen == kTimeline && !s.tl_menu && !s.tl_detail);
   for (int ev = s.input.read(); ev != TDeckInput::kNone; ev = s.input.read()) {
     if (!_display->backlightOn()) {
       s.wake();
@@ -2087,6 +2117,16 @@ void UITask::loop() {
     s.last_input = millis();
     if ((long)(millis() - s.ignore_until) < 0) continue;
     s.handle(ev);
+  }
+  {
+    const float px = s.input.takePan();
+    if (px != 0 && !_display->backlightOn()) {
+      s.wake();
+      s.ignore_until = millis() + kWakeIgnoreMs;
+    } else if (px != 0 && (long)(millis() - s.ignore_until) >= 0) {
+      s.last_input = millis();
+      s.panBy(px);
+    }
   }
   {
     TDeckTouch::Point raw[2];
