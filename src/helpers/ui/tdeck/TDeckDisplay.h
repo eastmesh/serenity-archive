@@ -23,6 +23,8 @@ public:
   bool begin();
   // Where to draw: the frame buffer, or the panel itself if there was no memory for one.
   Adafruit_GFX& gfx();
+  // The frame buffer behind gfx() (kWidth x kHeight, RGB565), or null when drawing straight to the panel.
+  uint16_t* frameBuffer() { return _frame.ready() ? _frame.getBuffer() : nullptr; }
   // Sends what was drawn to the panel.
   void flush();
   void setBacklight(bool on);

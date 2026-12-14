@@ -12,13 +12,7 @@
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <new>
-#include <Fonts/FreeSans9pt7b.h>
-#include <Fonts/FreeSansBold9pt7b.h>
-#include <Fonts/FreeSans12pt7b.h>
-#include <Fonts/FreeSansBold12pt7b.h>
-#include <Fonts/FreeSans18pt7b.h>
-#include <Fonts/FreeSansBold18pt7b.h>
-#include <Fonts/FreeSans24pt7b.h>
+#include <helpers/ui/tdeck/SerifFonts.h>
 #include <helpers/ui/tdeck/RadioPresets.h>
 #include <helpers/ui/tdeck/TextLayout.h>
 #include <helpers/web/EinkPage.h>
@@ -70,7 +64,7 @@ constexpr int W = TDeckDisplay::kWidth;
 constexpr int H = TDeckDisplay::kHeight;
 constexpr int kHeaderH = 22;
 constexpr int kFooterH = 12;
-constexpr int kLineH = 17;   // a line of FreeSans 9pt
+constexpr int kLineH = 17;   // a line of body text
 constexpr int kAscent = 13;  // its baseline, below the line's top
 constexpr int kSmallH = 10;  // a line of the built-in 6x8 font
 constexpr int kPadX = 6;
@@ -116,13 +110,15 @@ constexpr uint32_t kMinSaneEpoch = 1735689600;  // 2025-01-01
 constexpr unsigned long kFrameMs = 33;
 constexpr unsigned long kWakeIgnoreMs = 300;    // input right after waking the screen only wakes it
 
-const GFXfont* const kBody = &FreeSans9pt7b;
-const GFXfont* const kBold = &FreeSansBold9pt7b;
-const GFXfont* const kSmall = nullptr;  // the built-in 6x8 font
+// Smoothed serif type (tools/build-tdeck-fonts.py), blended into the frame buffer by drawText.
+using Font = aafont::Font;
+const Font* const kBody = &aafont::kSerif15;
+const Font* const kBold = &aafont::kSerifBold15;
+const Font* const kSmall = &aafont::kSerif11;
 
 // A font with the line height and baseline used for it.
 struct Type {
-  const GFXfont* font;
+  const Font* font;
   int line;    // from one line's top to the next
   int ascent;  // the baseline, below the line's top
 };
@@ -140,10 +136,12 @@ struct TextSize {
   int clip_max_w;
 };
 const TextSize kTextSizes[] = {
-    {"Normal", {nullptr, 10, 7}, {&FreeSans9pt7b, 17, 13}, {&FreeSansBold9pt7b, 17, 13}, 38, 66, 12, 120},
-    {"Large", {&FreeSans9pt7b, 16, 12}, {&FreeSans12pt7b, 23, 17}, {&FreeSansBold12pt7b, 23, 17}, 50, 86, 18, 160},
-    {"Extra large", {&FreeSans12pt7b, 22, 17}, {&FreeSans18pt7b, 34, 25}, {&FreeSansBold18pt7b, 34, 25}, 66, 104, 24,
-     200},
+    {"Normal", {&aafont::kSerif11, 12, 9}, {&aafont::kSerif15, 17, 13}, {&aafont::kSerifBold15, 17, 13}, 38, 66, 14,
+     120},
+    {"Large", {&aafont::kSerif15, 16, 13}, {&aafont::kSerif20, 22, 17}, {&aafont::kSerifBold20, 22, 17}, 50, 86, 18,
+     160},
+    {"Extra large", {&aafont::kSerif20, 22, 17}, {&aafont::kSerif29, 31, 24}, {&aafont::kSerifBold29, 31, 24}, 66,
+     104, 24, 200},
 };
 constexpr int kTextSizeCount = sizeof(kTextSizes) / sizeof(kTextSizes[0]);
 
@@ -179,7 +177,7 @@ uint8_t defaultTimeout() {
 
 // The big bubble's type: the largest that fits the message.
 const Type kBigTypes[] = {
-    {&FreeSans24pt7b, 44, 33}, {&FreeSans18pt7b, 34, 25}, {&FreeSans12pt7b, 23, 17}, {&FreeSans9pt7b, 17, 13}};
+    {&aafont::kSerif40, 41, 31}, {&aafont::kSerif29, 31, 24}, {&aafont::kSerif20, 22, 17}, {&aafont::kSerif15, 17, 13}};
 constexpr int kBigTypeCount = sizeof(kBigTypes) / sizeof(kBigTypes[0]);
 
 enum ConvKind : uint8_t { kChannel = 0, kDm = 1, kRoom = 2 };
@@ -224,38 +222,58 @@ struct ReadMark {
 };
 
 int charWidth(void* ctx, char c) {
-  const GFXfont* f = static_cast<const GFXfont*>(ctx);
-  if (f == nullptr) return 6;
-  if (c == textlayout::kMissing) return 10;
-  const uint8_t u = (uint8_t)c;
+  const Font* f = static_cast<const Font*>(ctx);
+  const uint8_t u = (uint8_t)c;  // kMissing (0x7F) is the font's box
   if (u < f->first || u > f->last) return 0;
-  return f->glyph[u - f->first].xAdvance;
+  return f->glyphs[u - f->first].advance;
 }
 
-int textWidth(const GFXfont* f, const char* s, size_t len = (size_t)-1) {
+int textWidth(const Font* f, const char* s, size_t len = (size_t)-1) {
   return textlayout::textWidth(s, len, charWidth, (void*)f);
 }
 
+// The frame buffer while a page is drawn, for blending smoothed text into it; null draws text unsmoothed.
+uint16_t* g_frame = nullptr;
+
+uint16_t blend(uint16_t bg, uint16_t fg, int a) {  // a: 0-15
+  const int r = ((fg >> 11) * a + (bg >> 11) * (15 - a)) / 15;
+  const int g = (((fg >> 5) & 63) * a + ((bg >> 5) & 63) * (15 - a)) / 15;
+  const int b = ((fg & 31) * a + (bg & 31) * (15 - a)) / 15;
+  return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
 // Draws screen text with its baseline at y. Returns the x after it.
-int drawText(Adafruit_GFX& g, const GFXfont* f, int x, int y, const char* s, uint16_t color, size_t len = (size_t)-1) {
-  g.setFont(f);
-  g.setTextSize(1);
+int drawText(Adafruit_GFX& g, const Font* f, int x, int y, const char* s, uint16_t color, size_t len = (size_t)-1) {
   for (size_t i = 0; i < len && s[i] != 0; i++) {
-    const char c = s[i];
-    const int cw = charWidth((void*)f, c);
-    if (c == textlayout::kMissing) {
-      if (f == nullptr) g.drawRect(x, y - 7, 5, 7, color);
-      else g.drawRect(x + 1, y - 10, cw - 3, 10, color);
-    } else if (c != ' ') {
-      g.drawChar(x, f == nullptr ? y - 7 : y, c, color, color, 1);  // the built-in font draws from its top
+    const uint8_t u = (uint8_t)s[i];
+    if (u < f->first || u > f->last) continue;
+    const aafont::Glyph& gl = f->glyphs[u - f->first];
+    const uint8_t* bits = f->bitmap + gl.offset;
+    const int x0 = x + gl.dx, y0 = y + gl.dy;
+    for (int row = 0; row < gl.h; row++) {
+      const int py = y0 + row;
+      if (py < 0 || py >= H) continue;
+      for (int col = 0; col < gl.w; col++) {
+        const int px = x0 + col;
+        if (px < 0 || px >= W) continue;
+        const int k = row * gl.w + col;
+        const int a = (k & 1) ? (bits[k >> 1] & 15) : (bits[k >> 1] >> 4);
+        if (a == 0) continue;
+        if (g_frame != nullptr) {
+          uint16_t& d = g_frame[py * W + px];
+          d = a == 15 ? color : blend(d, color, a);
+        } else if (a >= 8) {
+          g.drawPixel(px, py, color);
+        }
+      }
     }
-    x += cw;
+    x += gl.advance;
   }
   return x;
 }
 
 // Draws text cut to max_w, ending in "..." when it had to be cut.
-int drawClipped(Adafruit_GFX& g, const GFXfont* f, int x, int y, const char* s, int max_w, uint16_t color) {
+int drawClipped(Adafruit_GFX& g, const Font* f, int x, int y, const char* s, int max_w, uint16_t color) {
   if (textWidth(f, s) <= max_w) return drawText(g, f, x, y, s, color);
   const int dots = textWidth(f, "...");
   size_t n = 0;
@@ -265,11 +283,11 @@ int drawClipped(Adafruit_GFX& g, const GFXfont* f, int x, int y, const char* s, 
   return drawText(g, f, x, y, "...", color);
 }
 
-void drawRight(Adafruit_GFX& g, const GFXfont* f, int right, int y, const char* s, uint16_t color) {
+void drawRight(Adafruit_GFX& g, const Font* f, int right, int y, const char* s, uint16_t color) {
   drawText(g, f, right - textWidth(f, s), y, s, color);
 }
 
-void drawCentered(Adafruit_GFX& g, const GFXfont* f, int y, const char* s, uint16_t color) {
+void drawCentered(Adafruit_GFX& g, const Font* f, int y, const char* s, uint16_t color) {
   drawText(g, f, (W - textWidth(f, s)) / 2, y, s, color);
 }
 
@@ -1706,15 +1724,20 @@ struct UITask::State {
 
   uint32_t now() const { return mesh->getRTCClock()->getCurrentTime(); }
 
-  void drawStatus(Adafruit_GFX& g) {
+  // The battery, clock and Wi-Fi on the right of the header. Returns where they start.
+  int drawStatus(Adafruit_GFX& g) {
     char s[32];
     int x = W - 4;
     if (battery_mv > 1000) {
+      // A battery, filled as far as it's charged.
       int pct = ((int)battery_mv - 3300) * 100 / (4150 - 3300);
       pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
-      snprintf(s, sizeof(s), "%d%%", pct);
-      drawRight(g, kSmall, x, 14, s, pct <= 15 ? kError : kMuted);
-      x -= textWidth(kSmall, s) + 8;
+      const uint16_t c = pct <= 15 ? kError : kMuted;
+      g.drawRect(x - 17, 6, 16, 9, c);
+      g.fillRect(x - 1, 8, 2, 5, c);
+      const int fill = (pct * 12 + 50) / 100;
+      if (fill > 0) g.fillRect(x - 15, 8, fill, 5, pct <= 15 ? kError : kGood);
+      x -= 17 + 6;
     }
     const uint32_t t = now();
     if (t >= kMinSaneEpoch) {
@@ -1726,39 +1749,48 @@ struct UITask::State {
     NetworkService& net = mesh->farscape.network();
     if (net.isWifiConnected()) {
       for (int i = 0; i < 3; i++) g.fillRect(x - 10 + i * 4, 14 - 4 - i * 3, 3, 4 + i * 3, kGood);  // signal bars
+      return x - 10 - 6;
     } else if (net.isSetupApActive()) {
       drawRight(g, kSmall, x, 14, "AP", kWarn);
+      x -= textWidth(kSmall, "AP") + 4;
+    } else {
+      return x;
     }
+    return x - 12;
   }
 
   void drawTabs(Adafruit_GFX& g) {
     g.fillRect(0, 0, W, kHeaderH, kBar);
     // The open tab in bold, the others small.
     static const char* const kNames[kTabs] = {"Timeline", "Chats", "Contacts", "Device"};
-    int x = 6;
+    const int right = drawStatus(g);
+    // Space the tabs out as far as the status on the right allows.
+    const int unread = totalUnread();
+    char badge[8] = "";
+    if (unread > 0) snprintf(badge, sizeof(badge), unread > 99 ? "99+" : "%d", unread);
+    int used = 0;
+    for (int i = 0; i < kTabs; i++) used += textWidth(i == (int)tab ? kBold : kSmall, kNames[i]);
+    if (badge[0] != 0) used += textWidth(kSmall, badge) + 9;
+    int gap = (right - 4 - used) / kTabs;
+    gap = gap > 10 ? 10 : gap < 2 ? 2 : gap;
+    int x = 4;
     for (int i = 0; i < kTabs; i++) {
       const bool active = i == (int)tab;
-      const GFXfont* f = active ? kBold : kSmall;
+      const Font* f = active ? kBold : kSmall;
       const int w = textWidth(f, kNames[i]);
       drawText(g, f, x, active ? 16 : 14, kNames[i], active ? kText : kMuted);
       if (active) g.fillRect(x, kHeaderH - 3, w, 3, kAccent);
       const int tab_x = x;
       x += w;
-      if (i == kChats) {
-        const int unread = totalUnread();
-        if (unread > 0) {
-          char n[8];
-          snprintf(n, sizeof(n), unread > 99 ? "99+" : "%d", unread);
-          const int bw = textWidth(kSmall, n) + 6;
-          g.fillRoundRect(x + 3, 5, bw, 12, 6, kAccent);
-          drawText(g, kSmall, x + 6, 14, n, kBg);
-          x += bw + 3;
-        }
+      if (i == kChats && badge[0] != 0) {
+        const int bw = textWidth(kSmall, badge) + 6;
+        g.fillRoundRect(x + 3, 5, bw, 13, 6, kAccent);
+        drawText(g, kSmall, x + 6, 15, badge, kBg);
+        x += bw + 3;
       }
-      addHit(tab_x - 4, 0, x - tab_x + 8, kHeaderH, kHitTab, i);
-      x += 8;
+      addHit(tab_x - gap / 2, 0, x - tab_x + gap, kHeaderH, kHitTab, i);
+      x += gap;
     }
-    drawStatus(g);
   }
 
   void drawFooter(Adafruit_GFX& g, const char* hint) {
@@ -2282,7 +2314,7 @@ struct UITask::State {
     else snprintf(s, sizeof(s), "%s, %s", net.getWifiSSID(), net.isWifiConnected() ? "connected" : "connecting");
     drawInfo(g, y, "Wi-Fi", s, net.isWifiConnected() ? kText : kMuted);
     y += 12;
-    snprintf(s, sizeof(s), "%.3f MHz  BW%g  SF%u  CR%u  %d dBm", prefs->freq, prefs->bw, (unsigned)prefs->sf,
+    snprintf(s, sizeof(s), "%.3f MHz SF%u BW%g CR%u %d dBm", prefs->freq, (unsigned)prefs->sf, prefs->bw,
              (unsigned)prefs->cr, (int)prefs->tx_power_dbm);
     drawInfo(g, y, "Radio", s, kText);
     y += 12;
@@ -2536,6 +2568,7 @@ struct UITask::State {
 
   void render() {
     Adafruit_GFX& g = display->gfx();
+    g_frame = display->frameBuffer();
     n_hits = 0;
     g.fillScreen(kBg);
     g.setTextWrap(false);

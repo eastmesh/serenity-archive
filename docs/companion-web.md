@@ -182,7 +182,7 @@ The screen has four tabs along the top, **Timeline**, **Chats**, **Contacts** an
     - **Touch screen**: off ignores touches (the trackball and keyboard still work). **Calibrate the touch screen** is here too.
     - **Reset settings** (click twice) puts these back, apart from the radio.
 - New messages light the screen and show for a few seconds at the bottom (not on the Timeline while it follows the newest messages, where they appear in their row); Settings can turn either off. Tap one to dismiss it. The screen goes dark after a minute without a key or touch (Settings changes how long); any key, touch or trackball move wakes it without acting on it.
-- The screen's fonts only have plain letters, digits and punctuation. Accented letters are shown without their accents, and emoji and other scripts show as a small box. Typing is limited to what the keyboard gives (Alt and Sym for digits and symbols).
+- Text is drawn smoothed in DejaVu Serif (rendered into the firmware by `tools/build-tdeck-fonts.py`). The fonts only have plain letters, digits and punctuation. Accented letters are shown without their accents, and emoji and other scripts show as a small box. Typing is limited to what the keyboard gives (Alt and Sym for digits and symbols).
 - If taps land in the wrong place (or the screen is the other way round), choose **Device**, **Settings**, then **Calibrate the touch screen** with the trackball, and tap the middle of each of the three crosses. The result is kept on the device. Touch hasn't been tried on hardware yet, so this is the fix if it's off. The bottom of the Device tab says whether the touch screen and keyboard were found.
 - There's no sound. Unread counts start again when the device restarts, as the history does.
 
