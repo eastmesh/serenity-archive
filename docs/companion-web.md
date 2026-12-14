@@ -157,15 +157,21 @@ The device's clock is set from network time while it's on your Wi-Fi. On the set
 
 The `LilyGo_TDeck_keyboard_companion_radio_web` build lets you chat on the T-Deck itself, with its keyboard and trackball, without a phone or browser. It uses the same message history, contacts and channels as the web page, which works alongside it: a message sent from either shows up on both.
 
-The screen has three tabs along the top, **Chats**, **Contacts** and **Device**, with the clock, battery and Wi-Fi state on the right.
+The screen has four tabs along the top, **Timeline**, **Chats**, **Contacts** and **Device**, with the clock, battery and Wi-Fi state on the right. It starts on the Timeline.
 
-- Roll the trackball left or right to change tab, up or down to move through a list, and press it (or Enter) to open what's selected.
+- **Timeline** works as on the web page: every channel and conversation is a row, with each message placed at the time it was sent, the time along the top and a line at now. Channels come first in slot order, then direct conversations and rooms, newest first. The selected row is the one you write to.
+    - Roll the trackball up or down to choose a row, and left or right to move back or forward through time (a quarter of the view at a time). Moving forward back to the newest messages follows them again: the top left shows **live** while it does, **past** when it doesn't.
+    - Press **+** or **-** (typed with Alt or Sym, as the keys show) to show less or more time, from 1 minute to 24 hours, or use the menu below. It starts at an hour. While you're typing a message, **+** and **-** go into the message instead.
+    - Type to write to the selected row, and press Enter (or the trackball) to send. The box at the bottom shows who it goes to and how many bytes are left.
+    - With nothing typed, the trackball (or Enter) opens a menu: open the selected conversation to read its messages in full, zoom in or out, go back to the newest, or go to another tab.
+    - Messages that would overlap stack below each other, up to four deep. A dot by a name means it has unread messages.
+- Elsewhere, roll the trackball left or right to change tab (left from Chats goes back to the Timeline), up or down to move through a list, and press it (or Enter) to open what's selected.
 - **Chats** lists every channel and each direct conversation or room server in the history, newest first, with the last message and an unread count. The Chats tab shows the total unread.
 - **Contacts** lists the companions and room servers the radio knows, most recently heard first, with their route and when they were last heard. Opening one starts a direct conversation.
 - In either list, typing searches by name; Backspace removes letters from the search.
 - In a conversation, type and press Enter (or the trackball) to send. The number by the message box is how many bytes are left. Roll up to read earlier messages and right to jump back to the newest; roll left, or press Backspace with the box empty, to go back. Your direct messages show **sending**, **delivered**, **not confirmed** or **failed**.
 - **Device** shows the device name, the web page's address (or the setup network to join), Wi-Fi, radio settings, battery and counts. From there you can send an advert to nearby nodes or across the mesh, set up Wi-Fi (network name, then password; an empty name forgets the network) and run any [CLI](#cli) command, such as `get wifi.status` or `reboot`.
-- New messages light the screen and show for a few seconds at the bottom. The screen goes dark after a minute without a key; any key or trackball move wakes it without acting on it.
+- New messages light the screen and show for a few seconds at the bottom (not on the Timeline while it follows the newest messages, where they appear in their row). The screen goes dark after a minute without a key; any key or trackball move wakes it without acting on it.
 - The screen's fonts only have plain letters, digits and punctuation. Accented letters are shown without their accents, and emoji and other scripts show as a small box. Typing is limited to what the keyboard gives (Alt and Sym for digits and symbols).
 - The touch screen isn't used, and there's no sound. Unread counts start again when the device restarts, as the history does.
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// The on-device chat for the LilyGo T-Deck (TDECK_DEVICE_UI builds): chats, contacts and device
+// The on-device chat for the LilyGo T-Deck (TDECK_DEVICE_UI builds): the Timeline, chats, contacts and device
 // status on the screen, driven by the keyboard and trackball. It reads and sends through the same
 // message history and send path as the web page, so both show the same conversations.
 //

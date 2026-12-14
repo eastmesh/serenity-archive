@@ -1,6 +1,6 @@
 // The on-device chat for the LilyGo T-Deck (TDECK_DEVICE_UI builds): see helpers/ui/tdeck/UITask.h.
 //
-// Three tabs (Chats, Contacts, Device) and a conversation view, drawn at the screen's full 320x240
+// Four tabs (Timeline, Chats, Contacts, Device) and a conversation view, drawn at the screen's full 320x240
 // and driven by the keyboard and trackball. Messages come from the web companion's history
 // (FarscapeWeb) and are sent with MyMesh::webSend, so the web page and the device show the same
 // conversations. Everything here runs on the main loop.
@@ -39,6 +39,27 @@ constexpr uint16_t kWarn = rgb(255, 176, 64);
 constexpr uint16_t kError = rgb(255, 96, 96);
 constexpr uint16_t kGood = rgb(96, 204, 128);
 
+uint16_t mix(uint16_t a, uint16_t b, int a_pct) {
+  const int r = (((a >> 11) & 31) * a_pct + ((b >> 11) & 31) * (100 - a_pct)) / 100;
+  const int g = (((a >> 5) & 63) * a_pct + ((b >> 5) & 63) * (100 - a_pct)) / 100;
+  const int bl = ((a & 31) * a_pct + (b & 31) * (100 - a_pct)) / 100;
+  return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+// A conversation's colour on the timeline, from its name, as the web page picks it (hsl(h, 65%, 62%)).
+uint16_t trackColour(const char* name) {
+  uint32_t h = 0;
+  for (const char* p = name; *p != 0; p++) h = h * 31 + (uint8_t)*p;
+  const float hue = (float)(h % 360), sat = 0.65f, light = 0.62f;
+  const float c = (1 - fabsf(2 * light - 1)) * sat;
+  const float x = c * (1 - fabsf(fmodf(hue / 60.0f, 2) - 1));
+  const float m = light - c / 2;
+  float r = 0, g = 0, b = 0;
+  if (hue < 60) { r = c; g = x; } else if (hue < 120) { r = x; g = c; } else if (hue < 180) { g = c; b = x; }
+  else if (hue < 240) { g = x; b = c; } else if (hue < 300) { r = x; b = c; } else { r = c; b = x; }
+  return rgb((uint8_t)((r + m) * 255), (uint8_t)((g + m) * 255), (uint8_t)((b + m) * 255));
+}
+
 constexpr int W = TDeckDisplay::kWidth;
 constexpr int H = TDeckDisplay::kHeight;
 constexpr int kHeaderH = 22;
@@ -58,6 +79,20 @@ constexpr int kMaxLines = 24;      // lines of one message
 constexpr int kMaxDirect = 48;     // direct conversations in the chat list
 constexpr int kMaxReadMarks = 64;
 constexpr int kDeviceActions = 4;
+// Timeline
+constexpr int kNameW = 66;          // the conversation names on the left
+constexpr int kLaneX = kNameW;
+constexpr int kLaneW = W - kNameW;
+constexpr int kRulerH = 14;
+constexpr int kClipH = 12;          // one message on the timeline
+constexpr int kClipMaxW = 120;
+constexpr int kMaxLevels = 4;       // messages that would overlap stack this many deep
+constexpr int kMaxClips = 400;
+constexpr int kTimelineBarH = 26;   // the message box under the timeline
+constexpr float kLiveAt = 0.85f;    // where "now" sits while following the newest messages
+const uint32_t kSpans[] = {60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400};
+constexpr int kSpanCount = sizeof(kSpans) / sizeof(kSpans[0]);
+constexpr int kDefaultSpan = 6;     // an hour
 constexpr uint32_t kMinSaneEpoch = 1735689600;  // 2025-01-01
 constexpr unsigned long kFrameMs = 33;
 constexpr unsigned long kWakeIgnoreMs = 300;    // input right after waking the screen only wakes it
@@ -67,7 +102,8 @@ const GFXfont* const kBold = &FreeSansBold9pt7b;
 const GFXfont* const kSmall = nullptr;  // the built-in 6x8 font
 
 enum ConvKind : uint8_t { kChannel = 0, kDm = 1, kRoom = 2 };
-enum Screen : uint8_t { kChats = 0, kContacts = 1, kDevice = 2, kConvo = 3, kPrompt = 4 };
+enum Screen : uint8_t { kTimeline = 0, kChats = 1, kContacts = 2, kDevice = 3, kConvo = 4, kPrompt = 5 };
+constexpr int kTabs = 4;
 enum PromptFor : uint8_t { kWifiName, kWifiPassword, kCommand };
 
 struct Conv {
@@ -88,6 +124,15 @@ struct ContactRow {
   uint8_t type;
   bool routed;
   uint32_t heard;
+};
+
+// One message placed on the timeline.
+struct Clip {
+  int16_t msg;   // history index
+  int16_t row;
+  int16_t x;
+  int16_t w;
+  uint8_t level;
 };
 
 struct ReadMark {
@@ -211,8 +256,8 @@ struct UITask::State {
   mesh::MainBoard* board = nullptr;
   TDeckInput input;
 
-  Screen screen = kChats;
-  Screen tab = kChats;
+  Screen screen = kTimeline;
+  Screen tab = kTimeline;
   bool dirty = true;
   unsigned long last_render = 0;
   unsigned long last_input = 0;
@@ -230,8 +275,8 @@ struct UITask::State {
   int contact_count = 0;
   int16_t* visible = nullptr;
   int visible_count = 0;
-  int sel[3] = {0, 0, 0};
-  int top[3] = {0, 0, 0};
+  int sel[kTabs] = {0, 0, 0, 0};
+  int top[kTabs] = {0, 0, 0, 0};
   Conv sel_conv = {};  // the selected chat, kept selected when the list reorders
   bool has_sel_conv = false;
   char filter[24] = {0};
@@ -247,6 +292,21 @@ struct UITask::State {
   int16_t* msg_idx = nullptr;
   char draft[MAX_TEXT_LEN + 1] = {0};
   int draft_len = 0;
+
+  // The timeline: which conversations it shows (indexes into convs, in `visible`), the time shown,
+  // the conversation selected for writing, and its message box.
+  int tl_span = kDefaultSpan;
+  uint32_t tl_start = 0;
+  bool tl_live = true;
+  int tl_first = 0;         // first row on screen
+  Conv tl_target = {};
+  bool has_tl_target = false;
+  char tl_draft[MAX_TEXT_LEN + 1] = {0};
+  int tl_draft_len = 0;
+  bool tl_menu = false;
+  int tl_menu_sel = 0;
+  Clip* clips = nullptr;
+  int16_t tl_row_h[MAX_GROUP_CHANNELS + kMaxDirect] = {};
 
   PromptFor prompt_for = kCommand;
   char prompt[64] = {0};
@@ -409,7 +469,7 @@ struct UITask::State {
         if (containsNoCase(contacts[i].name, filter)) visible[visible_count++] = i;
       }
     }
-    clampSelection(visible_count);
+    if (screen == kChats || screen == kContacts) clampSelection(visible_count);
   }
 
   void clampSelection(int count) {
@@ -459,40 +519,48 @@ struct UITask::State {
 
   void switchTab(int dir) {
     rememberSelectedConv();
-    int t = ((int)tab + dir + 3) % 3;
+    int t = ((int)tab + dir + kTabs) % kTabs;
     tab = screen = (Screen)t;
     filter[0] = 0;
     if (screen == kContacts) buildContacts();
+    filterList();  // `visible` belongs to the new tab before anything acts on it
   }
 
-  int draftLimit() const {
-    if (open.kind == kChannel) return MAX_TEXT_LEN - (int)strlen(mesh->getNodeName()) - 2;
+  int draftLimit(const Conv& c) const {
+    if (c.kind == kChannel) return MAX_TEXT_LEN - (int)strlen(mesh->getNodeName()) - 2;
     return MAX_TEXT_LEN;
   }
+  int draftLimit() const { return draftLimit(open); }
 
-  void send() {
-    while (draft_len > 0 && (draft[draft_len - 1] == ' ' || draft[draft_len - 1] == '\n')) draft[--draft_len] = 0;
-    if (draft_len == 0) return;
+  // Sends `text` to conversation `c`. Returns true when the text should be cleared.
+  bool sendTo(const Conv& c, char* text, int& len) {
+    while (len > 0 && (text[len - 1] == ' ' || text[len - 1] == '\n')) text[--len] = 0;
+    if (len == 0) return false;
     char dest[2 * PUB_KEY_SIZE + 2];
-    if (open.kind == kChannel) {
-      snprintf(dest, sizeof(dest), "c%d", open.channel);
+    if (c.kind == kChannel) {
+      snprintf(dest, sizeof(dest), "c%d", c.channel);
     } else {
       dest[0] = 'd';
-      mesh::Utils::toHex(&dest[1], open.key, PUB_KEY_SIZE);
+      mesh::Utils::toHex(&dest[1], c.key, PUB_KEY_SIZE);
     }
     int status = 0;
-    const char* why = mesh->webSend(dest, draft, draft_len, &status);
-    // A direct message that couldn't go out is in the history marked failed; anything else is kept to try again.
-    if (why == nullptr || (open.kind != kChannel && status == 503)) {
-      draft[0] = 0;
-      draft_len = 0;
-      scroll = 0;
-    }
+    const char* why = mesh->webSend(dest, text, len, &status);
     if (why != nullptr) {
       char msg[96];
       snprintf(msg, sizeof(msg), "Not sent: %s", why);
       showToast(msg, kError);
     }
+    // A direct message that couldn't go out is in the history marked failed; anything else is kept to try again.
+    if (why == nullptr || (c.kind != kChannel && status == 503)) {
+      text[0] = 0;
+      len = 0;
+      return true;
+    }
+    return false;
+  }
+
+  void send() {
+    if (sendTo(open, draft, draft_len)) scroll = 0;
   }
 
   void sendAdvert(bool flood) {
@@ -545,10 +613,136 @@ struct UITask::State {
     screen = tab;
   }
 
+  // ---------- timeline
+
+  static constexpr int kMenuItems = 7;
+
+  // Which conversations the timeline shows, in `visible`: channels in slot order, then direct
+  // conversations and rooms, newest first (as on the web page). Keeps the selected one selected.
+  void buildTimelineRows() {
+    buildChats();
+    visible_count = 0;
+    for (int ch = 0; ch < MAX_GROUP_CHANNELS; ch++) {
+      for (int i = 0; i < conv_count; i++) {
+        if (convs[i].kind == kChannel && convs[i].channel == ch) visible[visible_count++] = i;
+      }
+    }
+    for (int i = 0; i < conv_count; i++) {
+      if (convs[i].kind != kChannel) visible[visible_count++] = i;
+    }
+    int& s = sel[kTimeline];
+    if (has_tl_target) {
+      for (int r = 0; r < visible_count; r++) {
+        if (sameConv(convs[visible[r]], tl_target)) {
+          s = r;
+          break;
+        }
+      }
+    }
+    if (s >= visible_count) s = visible_count - 1;
+    if (s < 0) s = 0;
+    if (visible_count > 0) {
+      tl_target = convs[visible[s]];
+      has_tl_target = true;
+    }
+  }
+
+  uint32_t timelineStart(uint32_t now_s) const {
+    return tl_live ? now_s - (uint32_t)(kSpans[tl_span] * kLiveAt) : tl_start;
+  }
+
+  void pan(int dir) {
+    const uint32_t t = now();
+    const uint32_t span = kSpans[tl_span];
+    tl_start = timelineStart(t) + (dir < 0 ? -(int32_t)(span / 4) : (int32_t)(span / 4));
+    // Back at the newest messages: follow them again.
+    tl_live = dir > 0 && tl_start + (uint32_t)(span * kLiveAt) >= t;
+  }
+
+  void zoom(int dir) {
+    const int next = tl_span + (dir < 0 ? -1 : 1);
+    if (next < 0 || next >= kSpanCount) return;
+    if (!tl_live) {  // keep the middle where it is
+      const uint32_t mid = tl_start + kSpans[tl_span] / 2;
+      tl_start = mid - kSpans[next] / 2;
+    }
+    tl_span = next;
+  }
+
+  void selectRow(int r) {
+    if (visible_count == 0) return;
+    if (r < 0) r = 0;
+    if (r >= visible_count) r = visible_count - 1;
+    sel[kTimeline] = r;
+    tl_target = convs[visible[r]];
+    has_tl_target = true;
+  }
+
+  void runMenu(int item) {
+    tl_menu = false;
+    switch (item) {
+      case 0:
+        if (has_tl_target) openConv(tl_target);
+        break;
+      case 1: zoom(-1); break;
+      case 2: zoom(1); break;
+      case 3: tl_live = true; break;
+      default:
+        rememberSelectedConv();
+        tab = screen = (Screen)(item - 3);  // Chats, Contacts, Device
+        filter[0] = 0;
+        if (screen == kContacts) buildContacts();
+        filterList();
+        break;
+    }
+  }
+
+  void handleTimeline(int ev) {
+    if (tl_menu) {
+      if (ev == TDeckInput::kUp) tl_menu_sel = (tl_menu_sel + kMenuItems - 1) % kMenuItems;
+      else if (ev == TDeckInput::kDown) tl_menu_sel = (tl_menu_sel + 1) % kMenuItems;
+      else if (ev == TDeckInput::kClick || ev == TDeckInput::kEnter || ev == TDeckInput::kRight) runMenu(tl_menu_sel);
+      else if (ev == TDeckInput::kLeft || ev == TDeckInput::kBackspace) tl_menu = false;
+      else if (ev == '+' || ev == '=') runMenu(1);
+      else if (ev == '-' || ev == '_') runMenu(2);
+      return;
+    }
+    if (ev == TDeckInput::kUp) {
+      selectRow(sel[kTimeline] - 1);
+    } else if (ev == TDeckInput::kDown) {
+      selectRow(sel[kTimeline] + 1);
+    } else if (ev == TDeckInput::kLeft) {
+      pan(-1);
+    } else if (ev == TDeckInput::kRight) {
+      pan(1);
+    } else if (ev == TDeckInput::kClick || ev == TDeckInput::kEnter) {
+      if (tl_draft_len > 0 && has_tl_target) {
+        if (sendTo(tl_target, tl_draft, tl_draft_len)) tl_live = true;
+      } else {
+        tl_menu = true;
+        tl_menu_sel = 0;
+      }
+    } else if (ev == TDeckInput::kBackspace) {
+      if (tl_draft_len > 0) tl_draft[--tl_draft_len] = 0;
+    } else if (tl_draft_len == 0 && (ev == '+' || ev == '=')) {
+      zoom(-1);
+    } else if (tl_draft_len == 0 && (ev == '-' || ev == '_')) {
+      zoom(1);
+    } else if (ev >= 0x20 && ev < 0x7F && has_tl_target) {
+      if (tl_draft_len < draftLimit(tl_target)) {
+        tl_draft[tl_draft_len++] = (char)ev;
+        tl_draft[tl_draft_len] = 0;
+      } else {
+        showToast("That's as long as one message can be", kWarn, 1500);
+      }
+    }
+  }
+
   // ---------- input
 
   void handle(int ev) {
     switch (screen) {
+      case kTimeline: handleTimeline(ev); break;
       case kChats:
       case kContacts:
       case kDevice: handleTab(ev); break;
@@ -675,12 +869,14 @@ struct UITask::State {
 
   void drawTabs(Adafruit_GFX& g) {
     g.fillRect(0, 0, W, kHeaderH, kBar);
-    static const char* const kNames[] = {"Chats", "Contacts", "Device"};
-    int x = 8;
-    for (int i = 0; i < 3; i++) {
+    // The open tab in bold, the others small.
+    static const char* const kNames[kTabs] = {"Timeline", "Chats", "Contacts", "Device"};
+    int x = 6;
+    for (int i = 0; i < kTabs; i++) {
       const bool active = i == (int)tab;
-      const int w = textWidth(kBold, kNames[i]);
-      drawText(g, kBold, x, 16, kNames[i], active ? kText : kMuted);
+      const GFXfont* f = active ? kBold : kSmall;
+      const int w = textWidth(f, kNames[i]);
+      drawText(g, f, x, active ? 16 : 14, kNames[i], active ? kText : kMuted);
       if (active) g.fillRect(x, kHeaderH - 3, w, 3, kAccent);
       x += w;
       if (i == kChats) {
@@ -688,13 +884,13 @@ struct UITask::State {
         if (unread > 0) {
           char n[8];
           snprintf(n, sizeof(n), unread > 99 ? "99+" : "%d", unread);
-          const int bw = textWidth(kSmall, n) + 8;
-          g.fillRoundRect(x + 4, 5, bw, 12, 6, kAccent);
-          drawText(g, kSmall, x + 8, 14, n, kBg);
-          x += bw + 4;
+          const int bw = textWidth(kSmall, n) + 6;
+          g.fillRoundRect(x + 3, 5, bw, 12, 6, kAccent);
+          drawText(g, kSmall, x + 6, 14, n, kBg);
+          x += bw + 3;
         }
       }
-      x += 12;
+      x += 8;
     }
     drawStatus(g);
   }
@@ -714,6 +910,254 @@ struct UITask::State {
   void drawEmpty(Adafruit_GFX& g, const char* line1, const char* line2) {
     drawCentered(g, kBody, 110, line1, kText);
     if (line2 != nullptr) drawCentered(g, kSmall, 132, line2, kMuted);
+  }
+
+  // The label a message has on the timeline: "You: ...", "Name: ..." in channels and rooms, else its text.
+  void clipLabel(const Conv& c, const FarscapeMsg* m, char* out, size_t cap) {
+    char raw[sizeof(m->name) + 48];
+    if (m->out) snprintf(raw, sizeof(raw), "You: %.40s", m->text);
+    else if (c.kind != kDm && m->name[0] != 0) snprintf(raw, sizeof(raw), "%s: %.40s", m->name, m->text);
+    else snprintf(raw, sizeof(raw), "%.40s", m->text);
+    screenText(raw, out, cap);
+    for (char* p = out; *p != 0; p++) {
+      if (*p == '\n') *p = ' ';
+    }
+  }
+
+  void drawRuler(Adafruit_GFX& g, int y, uint32_t start, uint32_t span, float pps, int rows_bottom) {
+    g.fillRect(0, y, W, kRulerH, kBar);
+    const int tz = mesh->farscape.tzMinutes();
+    static const uint32_t kSteps[] = {10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400};
+    uint32_t step = 86400;
+    for (uint32_t st : kSteps) {
+      if (st * pps >= 48) {
+        step = st;
+        break;
+      }
+    }
+    const int32_t off = tz * 60;
+    const int64_t local_start = (int64_t)start + off;
+    for (int64_t lt = ((local_start + step - 1) / step) * step; lt < local_start + (int64_t)span; lt += step) {
+      const uint32_t t = (uint32_t)(lt - off);
+      const int x = kLaneX + (int)((t - start) * pps);
+      g.drawFastVLine(x, y + kRulerH, rows_bottom - y - kRulerH, kBar);
+      g.drawFastVLine(x, y + kRulerH - 3, 3, kMuted);
+      const eink::Civil c = eink::civil(t, tz);
+      char label[12];
+      if (c.hour == 0 && c.minute == 0) {
+        static const char* const kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+        snprintf(label, sizeof(label), "%s %d", kDays[c.weekday], c.day);
+      } else {
+        snprintf(label, sizeof(label), "%02d:%02d", c.hour, c.minute);
+      }
+      const int lx = x - textWidth(kSmall, label) / 2;
+      if (lx > kLaneX + 1 && lx + textWidth(kSmall, label) < W) drawText(g, kSmall, lx, y + 9, label, kMuted);
+    }
+    // The span, and whether it follows the newest messages.
+    char sp[12];
+    if (span < 3600) snprintf(sp, sizeof(sp), "%um", (unsigned)(span / 60));
+    else snprintf(sp, sizeof(sp), "%uh", (unsigned)(span / 3600));
+    g.fillRect(0, y, kNameW, kRulerH, kBar);
+    drawText(g, kSmall, 6, y + 10, sp, kText);
+    drawText(g, kSmall, 6 + textWidth(kSmall, sp) + 6, y + 10, tl_live ? "live" : "past", tl_live ? kGood : kWarn);
+    g.drawFastVLine(kNameW - 1, y, kRulerH, kSelected);
+  }
+
+  void drawTimeline(Adafruit_GFX& g) {
+    buildTimelineRows();
+    const int rows_top = kHeaderH + kRulerH;
+    const int rows_bottom = H - kTimelineBarH;
+    const uint32_t t = now();
+    const uint32_t span = kSpans[tl_span];
+    const uint32_t start = timelineStart(t);
+    const uint32_t end = start + span;
+    const float pps = (float)kLaneW / span;
+    const int rows = visible_count;
+
+    // Where each conversation's row is, by channel slot and by key.
+    int16_t channel_row[MAX_GROUP_CHANNELS];
+    for (int i = 0; i < MAX_GROUP_CHANNELS; i++) channel_row[i] = -1;
+    int first_direct = rows;
+    for (int r = 0; r < rows; r++) {
+      const Conv& c = convs[visible[r]];
+      if (c.kind == kChannel) channel_row[c.channel] = r;
+      else if (first_direct == rows) first_direct = r;
+    }
+
+    // The messages that reach into view, newest first, up to kMaxClips.
+    FarscapeWeb& web = mesh->farscape;
+    int n_clips = 0;
+    for (int i = web.historyCount() - 1; i >= 0 && n_clips < kMaxClips; i--) {
+      const FarscapeMsg* m = web.historyAt(i);
+      if (m->ts > end || m->ts + span < start) continue;
+      int row = -1;
+      if (m->kind == FarscapeMsg::CHANNEL) {
+        if (m->channel < MAX_GROUP_CHANNELS) row = channel_row[m->channel];
+      } else if (m->kind == FarscapeMsg::DIRECT) {
+        for (int r = first_direct; r < rows; r++) {
+          if (memcmp(convs[visible[r]].key, m->peer, PUB_KEY_SIZE) == 0) {
+            row = r;
+            break;
+          }
+        }
+      }
+      if (row < 0) continue;
+      Clip& cl = clips[n_clips++];
+      cl.msg = i;
+      cl.row = row;
+    }
+
+    // Place them, oldest first; one that would overlap another goes below it, as on the web page.
+    int16_t right[MAX_GROUP_CHANNELS + kMaxDirect][kMaxLevels];
+    uint8_t levels[MAX_GROUP_CHANNELS + kMaxDirect];
+    for (int r = 0; r < rows; r++) {
+      levels[r] = 1;
+      for (int l = 0; l < kMaxLevels; l++) right[r][l] = -32000;
+    }
+    char label[64];
+    for (int k = n_clips - 1; k >= 0; k--) {
+      Clip& cl = clips[k];
+      const FarscapeMsg* m = web.historyAt(cl.msg);
+      clipLabel(convs[visible[cl.row]], m, label, sizeof(label));
+      const int w = textWidth(kSmall, label) + 8;
+      cl.w = w < kClipMaxW ? w : kClipMaxW;
+      int x = kLaneX + (int)(((int64_t)m->ts - (int64_t)start) * pps);
+      if (x + cl.w > W - 2 && x < W) x = W - 2 - cl.w > kLaneX ? W - 2 - cl.w : kLaneX;  // keep the newest in view
+      if (x < -1000) x = -1000;
+      cl.x = x;
+      int lvl = -1, best = 0;
+      for (int l = 0; l < kMaxLevels; l++) {
+        if (right[cl.row][l] + 3 <= x) {
+          lvl = l;
+          break;
+        }
+        if (right[cl.row][l] < right[cl.row][best]) best = l;
+      }
+      if (lvl < 0) lvl = best;
+      cl.level = lvl;
+      right[cl.row][lvl] = x + cl.w;
+      if (lvl + 1 > levels[cl.row]) levels[cl.row] = lvl + 1;
+    }
+    for (int r = 0; r < rows; r++) tl_row_h[r] = 4 + levels[r] * kClipH;
+
+    // Scroll the rows so the selected one is on screen.
+    const int s = sel[kTimeline];
+    if (s < tl_first) tl_first = s;
+    for (;;) {
+      int h = 0;
+      for (int r = tl_first; r <= s && r < rows; r++) h += tl_row_h[r];
+      if (h <= rows_bottom - rows_top || tl_first >= s) break;
+      tl_first++;
+    }
+    if (tl_first < 0) tl_first = 0;
+
+    // Rows: lanes with their messages, then the names over the left edge.
+    int y = rows_top;
+    for (int r = tl_first; r < rows && y < rows_bottom; r++) {
+      const Conv& c = convs[visible[r]];
+      const int h = tl_row_h[r];
+      const uint16_t colour = trackColour(c.name);
+      if (r == s) g.fillRect(kLaneX, y, kLaneW, h, mix(colour, kBg, 10));
+      g.drawFastHLine(0, y + h - 1, W, kBar);
+      y += h;
+    }
+    drawRuler(g, kHeaderH, start, span, pps, y < rows_bottom ? y : rows_bottom);
+    if (t >= start && t <= end) {
+      const int nx = kLaneX + (int)((t - start) * pps);
+      g.drawFastVLine(nx, rows_top, (y < rows_bottom ? y : rows_bottom) - rows_top, kAccent);
+    }
+    for (int k = n_clips - 1; k >= 0; k--) {
+      const Clip& cl = clips[k];
+      if (cl.row < tl_first || cl.x + cl.w < kLaneX + 12) continue;  // off screen, or only a sliver showing
+      int ry = rows_top;
+      for (int r = tl_first; r < cl.row; r++) ry += tl_row_h[r];
+      if (ry >= rows_bottom) continue;
+      const Conv& c = convs[visible[cl.row]];
+      const FarscapeMsg* m = web.historyAt(cl.msg);
+      const uint16_t colour = trackColour(c.name);
+      const int cy = ry + 2 + cl.level * kClipH;
+      const uint16_t fill = m->out ? kMine : mix(colour, kBg, 28);
+      g.fillRect(cl.x, cy, cl.w, kClipH - 1, fill);
+      g.fillRect(cl.x, cy, 2, kClipH - 1, m->status == FarscapeMsg::FAILED ? kError : colour);
+      if (m->status == FarscapeMsg::FAILED) g.drawRect(cl.x, cy, cl.w, kClipH - 1, kError);
+      // A message that started before the left edge shows its text from the edge.
+      const int tx = cl.x > kLaneX ? cl.x : kLaneX;
+      if (cl.x + cl.w - tx - 6 >= 18) {
+        clipLabel(c, m, label, sizeof(label));
+        drawClipped(g, kSmall, tx + 4, cy + 8, label, cl.x + cl.w - tx - 6, kText);
+      }
+    }
+    y = rows_top;
+    for (int r = tl_first; r < rows && y < rows_bottom; r++) {
+      const Conv& c = convs[visible[r]];
+      const int h = tl_row_h[r];
+      const uint16_t colour = trackColour(c.name);
+      g.fillRect(0, y, kNameW, h, r == s ? kSelected : kBg);
+      g.fillRect(0, y, 3, h - 1, colour);
+      drawClipped(g, kSmall, 7, y + 10, c.name, kNameW - 14, r == s ? kText : colour);
+      if (c.unread > 0) g.fillCircle(kNameW - 6, y + 7, 2, kAccent);  // unread
+      g.drawFastVLine(kNameW - 1, y, h, kSelected);
+      y += h;
+    }
+    if (rows == 0) drawEmpty(g, "No conversations yet", "Add channels from the web page");
+    if (t < kMinSaneEpoch) {
+      drawEmpty(g, "The clock isn't set yet", "It's set from network time once Wi-Fi works");
+    }
+
+    drawTabs(g);
+    drawTimelineBar(g);
+    if (tl_menu) drawTimelineMenu(g);
+  }
+
+  void drawTimelineBar(Adafruit_GFX& g) {
+    const int top_y = H - kTimelineBarH;
+    g.fillRect(0, top_y, W, kTimelineBarH, kBar);
+    g.drawFastHLine(0, top_y, W, kSelected);
+    if (!has_tl_target) {
+      drawText(g, kSmall, 8, top_y + 16, "Nothing to write to yet", kMuted);
+      return;
+    }
+    const uint16_t colour = trackColour(tl_target.name);
+    if (tl_draft_len == 0) {
+      int x = drawText(g, kSmall, 8, top_y + 10, "To ", kMuted);
+      drawClipped(g, kSmall, x, top_y + 10, tl_target.name, W - 16 - x, colour);
+      drawText(g, kSmall, 8, top_y + 21, "Type to write  Click: menu  <>: time  +/-: zoom", kMuted);
+      return;
+    }
+    char name[16];
+    StrHelper::strncpy(name, tl_target.name, sizeof(name));
+    int x = drawText(g, kSmall, 6, top_y + 16, name, colour);
+    x = drawText(g, kSmall, x, top_y + 16, ":", colour) + 4;
+    char left[8];
+    const int remaining = draftLimit(tl_target) - tl_draft_len;
+    snprintf(left, sizeof(left), "%d", remaining);
+    const int right = W - 8 - textWidth(kSmall, left);
+    drawText(g, kSmall, right, top_y + 16, left, remaining < 10 ? kWarn : kMuted);
+    // The end of the message, as much as fits.
+    const char* shown = tl_draft;
+    while (*shown != 0 && textWidth(kBody, shown) > right - 10 - x) shown++;
+    int cx = drawText(g, kBody, x, top_y + 18, shown, kText);
+    for (int i = tl_draft_len - 1; i >= 0 && tl_draft[i] == ' '; i--) cx += charWidth((void*)kBody, ' ');
+    g.fillRect(cx + 1, top_y + 6, 2, kLineH - 4, kAccent);
+  }
+
+  void drawTimelineMenu(Adafruit_GFX& g) {
+    char open_label[48], name[24];
+    StrHelper::strncpy(name, has_tl_target ? tl_target.name : "", sizeof(name));
+    snprintf(open_label, sizeof(open_label), "Open %s", name);
+    const char* items[kMenuItems] = {open_label, "Zoom in  (+)", "Zoom out  (-)", "Back to the newest",
+                                     "Chats", "Contacts", "Device"};
+    const int row_h = 20;
+    const int w = 200, h = kMenuItems * row_h + 8;
+    const int x = (W - w) / 2, y = (H - h) / 2 + 4;
+    g.fillRoundRect(x, y, w, h, 6, kBar);
+    g.drawRoundRect(x, y, w, h, 6, kAccent);
+    for (int i = 0; i < kMenuItems; i++) {
+      const int ry = y + 4 + i * row_h;
+      if (i == tl_menu_sel) g.fillRect(x + 3, ry, w - 6, row_h, kSelected);
+      if (i == 4) g.drawFastHLine(x + 8, ry, w - 16, kSelected);
+      drawClipped(g, kBody, x + 10, ry + 15, items[i], w - 20, kText);
+    }
   }
 
   void drawChats(Adafruit_GFX& g) {
@@ -1007,7 +1451,7 @@ struct UITask::State {
       drawText(g, kSmall, 8, y, "The name of the network to join. Leave it empty", kMuted);
       drawText(g, kSmall, 8, y + 11, "to forget the saved network.", kMuted);
     } else if (prompt_for == kWifiPassword) {
-      char s[64], line[80];
+      char s[64], line[112];
       screenText(wifi_name, s, sizeof(s));
       snprintf(line, sizeof(line), "Password for %s (empty for an open network).", s);
       drawClipped(g, kSmall, 8, y, line, W - 16, kMuted);
@@ -1045,6 +1489,7 @@ struct UITask::State {
     g.fillScreen(kBg);
     g.setTextWrap(false);
     switch (screen) {
+      case kTimeline: drawTimeline(g); break;
       case kChats: drawChats(g); break;
       case kContacts: drawContacts(g); break;
       case kDevice: drawDevice(g); break;
@@ -1066,6 +1511,7 @@ struct UITask::State {
     sig = sig * 31 + (net.isWifiConnected() ? 1 : 0) + (net.isSetupApActive() ? 2 : 0);
     sig = sig * 31 + mesh->farscape.latestRev();
     sig = sig * 31 + mesh->getNumContacts();
+    if (screen == kTimeline && tl_live) sig = sig * 31 + t / (kSpans[tl_span] / kLaneW + 1);  // follow the clock
     return sig;
   }
 };
@@ -1097,7 +1543,9 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   s->contacts = static_cast<ContactRow*>(allocate(sizeof(ContactRow) * MAX_CONTACTS));
   s->visible = static_cast<int16_t*>(allocate(sizeof(int16_t) * list_cap));
   s->msg_idx = static_cast<int16_t*>(allocate(sizeof(int16_t) * history));
-  if (s->convs == nullptr || s->contacts == nullptr || s->visible == nullptr || s->msg_idx == nullptr) {
+  s->clips = static_cast<Clip*>(allocate(sizeof(Clip) * kMaxClips));
+  if (s->convs == nullptr || s->contacts == nullptr || s->visible == nullptr || s->msg_idx == nullptr ||
+      s->clips == nullptr) {
     Adafruit_GFX& g = _display->gfx();
     g.fillScreen(kBg);
     drawCentered(g, kBody, 120, "Not enough memory for the screen", kError);
@@ -1118,8 +1566,10 @@ void UITask::onMessageRecv(mesh::Packet* pkt, const ContactInfo& from, uint8_t t
   (void)sender_timestamp;
   if (_s == nullptr) return;
   State& s = *_s;
-  const bool watching = s.screen == kConvo && s.open.kind != kChannel &&
-                        memcmp(s.open.key, from.id.pub_key, PUB_KEY_SIZE) == 0 && _display->backlightOn();
+  const bool watching = _display->backlightOn() &&
+                        ((s.screen == kTimeline && s.tl_live && !s.tl_menu) ||
+                         (s.screen == kConvo && s.open.kind != kChannel &&
+                          memcmp(s.open.key, from.id.pub_key, PUB_KEY_SIZE) == 0));
   if (!watching) {
     char msg[160];
     snprintf(msg, sizeof(msg), "%s: %s", from.name, text);
@@ -1135,8 +1585,9 @@ void UITask::onChannelMessageRecv(mesh::Packet* pkt, ChannelDetails& channel_det
   State& s = *_s;
   char name[33];
   screenText(channel_details.name, name, sizeof(name));
-  const bool watching = s.screen == kConvo && s.open.kind == kChannel && strcmp(s.open.name, name) == 0 &&
-                        _display->backlightOn();
+  const bool watching = _display->backlightOn() &&
+                        ((s.screen == kTimeline && s.tl_live && !s.tl_menu) ||
+                         (s.screen == kConvo && s.open.kind == kChannel && strcmp(s.open.name, name) == 0));
   if (!watching) {
     char msg[200];
     snprintf(msg, sizeof(msg), "%s  %s", channel_details.name, text);
