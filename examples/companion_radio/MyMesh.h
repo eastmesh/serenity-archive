@@ -233,8 +233,8 @@ public:
   MQTTBridge bridge;
   void loadBridgeSettings();
   bool saveBridgeSettings();
-  // Shows or hides the /mqtt page (hiding it turns the bridge off), and saves.
-  bool setBridgeUnlocked(bool on);
+  // Shows or hides the /mqtt page until the next restart. The bridge carries on as set either way.
+  void setBridgeUnlocked(bool on);
   bool handleBridgeApi(bool is_post, const char* op, const char* query, const char* body, size_t body_len,
                        char* reply, size_t reply_size, int* status);
 #endif

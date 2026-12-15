@@ -447,7 +447,8 @@ struct UITask::State {
   bool reset_armed = false;  // Reset settings asks for a second click
   bool quick = false;        // the quick settings panel is open
 #if defined(FARSCAPE_MQTT_BRIDGE)
-  // Typing "skippy" on the Device screen shows the row that turns the hidden /mqtt web page on and off.
+  // Typing "skippy" on the Device screen shows the row that turns the hidden /mqtt web page on and off (until the
+  // next restart; the bridge itself keeps its settings).
   char secret_keys[7] = {0};
   bool mqtt_shown = false;
 #endif
@@ -1862,13 +1863,9 @@ struct UITask::State {
   }
   void toggleMqttPage() {
     const bool on = !mesh->farscape.isMqttPageOn();
-    if (!mesh->setBridgeUnlocked(on)) {
-      showToast("Couldn't save", kError, 2000);
-    } else if (on) {
-      showToast("MQTT bridge page on: /mqtt on the web page", kGood, 3000);
-    } else {
-      showToast("MQTT bridge page off, bridge off", kMuted, 2500);
-    }
+    mesh->setBridgeUnlocked(on);
+    if (on) showToast("MQTT bridge page on: /mqtt on the web page", kGood, 3000);
+    else showToast("MQTT bridge page hidden; the bridge carries on", kMuted, 2500);
   }
   int deviceActions() const { return kDeviceActions + (mqttRowShown() ? 1 : 0); }
 #else
@@ -2708,7 +2705,7 @@ struct UITask::State {
 #if defined(FARSCAPE_MQTT_BRIDGE)
       if (i == kDeviceActions) {
         const bool on = mesh->farscape.isMqttPageOn();
-        const char* v = !on ? "Off" : !mesh->bridge.config().enabled ? "On, bridge off"
+        const char* v = !on ? "Hidden" : !mesh->bridge.config().enabled ? "On, bridge off"
                         : mesh->bridge.isConnected() ? "On, connected" : "On, not connected";
         drawRight(g, kSmall, W - 10, ry + row_h - 8, v, on ? kAccent : kMuted);
       }

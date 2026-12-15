@@ -623,8 +623,6 @@ class Handler(BaseHTTPRequestHandler):
             on = parse_qs(url.query).get("on", ["1"])[0] == "1"
             with lock:
                 dev["mqtt"]["unlocked"] = on
-                if not on:
-                    dev["mqtt"]["enabled"] = False
             return self.send(200, {"ok": True})
         if not self.authed():
             return self.send(401, b"Unauthorized", "text/plain")
@@ -835,9 +833,7 @@ class Handler(BaseHTTPRequestHandler):
             if post and op == "mqtt-unlock":
                 if arg("on") is None:
                     return self.send(400, {"error": "missing on"})
-                dev["mqtt"]["unlocked"] = arg("on") == "1"
-                if not dev["mqtt"]["unlocked"]:
-                    dev["mqtt"]["enabled"] = False
+                dev["mqtt"]["unlocked"] = arg("on") == "1"  # not saved on the device: hidden again after a restart
                 return self.send(200, {"ok": True})
             if op == "mqtt":
                 if not dev["mqtt"]["unlocked"]:

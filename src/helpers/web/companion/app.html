@@ -1562,9 +1562,9 @@ nav button[aria-pressed=true]{background:var(--active)}
       var a = document.createElement("a");
       a.href = "/mqtt"; a.textContent = "settings page";
       note.appendChild(a);
-      note.appendChild(document.createTextNode(". Turning this off turns the bridge off too."));
+      note.appendChild(document.createTextNode(". The bridge keeps its settings and carries on when this is off; the page is hidden again after a restart."));
     } else {
-      note.textContent = "Off: the page and the bridge are off and hidden.";
+      note.textContent = "Off: the page is hidden. The bridge carries on as it was set.";
     }
   }
   $("mqttPage").addEventListener("change", function () {

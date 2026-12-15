@@ -37,10 +37,16 @@ http://<device>/mqtt), set the broker host and port, username, password and
 bridge secret, tick "Bridge on" and Save. The device needs to be on a Wi-Fi
 network (not only its setup network) to reach the broker.
 
-Turning the switch off again hides the page and turns the bridge off (the
-settings are kept). While it is off, /mqtt and its API answer 404. The section
-on the web page and the row on the T-Deck stay shown while the switch is on;
-once it is off they hide again after a reload or restart, until unlocked again.
+What is remembered
+------------------
+The bridge's settings, including "Bridge on", are saved on the device, so
+after a restart the bridge reconnects and carries on as it was set.
+
+The page switch is not saved: after every restart the /mqtt page, the web
+page's MQTT bridge section and the T-Deck's row are hidden again until you
+unlock them again. Turning the switch off only hides the page; the bridge
+carries on. To stop the bridge, untick "Bridge on" on the /mqtt page and Save.
+While the page is hidden, /mqtt and its API answer 404.
 
 What crosses the bridge
 -----------------------

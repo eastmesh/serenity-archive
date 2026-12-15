@@ -431,6 +431,11 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     return true;
   }
 
+#if defined(FARSCAPE_MQTT_BRIDGE)
+  // before the GET ops end below: op=mqtt is read with GET as well as saved with POST
+  if (handleBridgeApi(is_post, op, query, body, body_len, reply, reply_size, status)) return true;
+#endif
+
   if (!is_post) {
     return false;
   }
@@ -696,9 +701,6 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     return true;
   }
 
-#if defined(FARSCAPE_MQTT_BRIDGE)
-  if (handleBridgeApi(is_post, op, query, body, body_len, reply, reply_size, status)) return true;
-#endif
   return false;
 }
 
@@ -733,9 +735,8 @@ bool setText(char* dest, size_t size, const char* v) {
 }
 
 // Applies one setting. Returns why it can't be used, or nullptr.
-const char* applyBridgeSetting(MQTTBridgeConfig& c, bool& unlocked, const char* k, const char* v) {
-  if (strcmp(k, "unlocked") == 0) unlocked = v[0] == '1';
-  else if (strcmp(k, "enabled") == 0) c.enabled = v[0] == '1';
+const char* applyBridgeSetting(MQTTBridgeConfig& c, const char* k, const char* v) {
+  if (strcmp(k, "enabled") == 0) c.enabled = v[0] == '1';
   else if (strcmp(k, "host") == 0) {
     if (!bridgeHostOk(v) || !setText(c.host, sizeof(c.host), v)) return "use a host name or address only, without http:// or a port";
   } else if (strcmp(k, "port") == 0) {
@@ -763,7 +764,7 @@ const char* applyBridgeSetting(MQTTBridgeConfig& c, bool& unlocked, const char* 
 }
 
 // Applies "key=value" lines (the file, or a request's body) in `text`, which it changes.
-const char* applyBridgeText(MQTTBridgeConfig& c, bool& unlocked, char* text) {
+const char* applyBridgeText(MQTTBridgeConfig& c, char* text) {
   char* save = nullptr;
   for (char* line = strtok_r(text, "\n", &save); line != nullptr; line = strtok_r(nullptr, "\n", &save)) {
     const size_t n = strlen(line);
@@ -771,7 +772,7 @@ const char* applyBridgeText(MQTTBridgeConfig& c, bool& unlocked, char* text) {
     char* eq = strchr(line, '=');
     if (eq == nullptr) continue;
     *eq = 0;
-    const char* why = applyBridgeSetting(c, unlocked, line, eq + 1);
+    const char* why = applyBridgeSetting(c, line, eq + 1);
     if (why != nullptr) return why;
   }
   return nullptr;
@@ -781,7 +782,6 @@ const char* applyBridgeText(MQTTBridgeConfig& c, bool& unlocked, char* text) {
 
 void MyMesh::loadBridgeSettings() {
   MQTTBridgeConfig c;
-  bool unlocked = false;
   FILESYSTEM* fs = _store->getPrimaryFS();
   if (fs != nullptr && fs->exists(kBridgeFile)) {
     File f = fs->open(kBridgeFile, "r");
@@ -791,11 +791,11 @@ void MyMesh::loadBridgeSettings() {
       f.close();
       text[n > 0 ? n : 0] = 0;
       MQTTBridgeConfig read = c;
-      if (applyBridgeText(read, unlocked, text) == nullptr) c = read;
+      if (applyBridgeText(read, text) == nullptr) c = read;
     }
   }
-  if (!unlocked) c.enabled = false;
-  farscape.setMqttPage(unlocked);
+  // The bridge carries on as it was set; its page starts hidden every time.
+  farscape.setMqttPage(false);
   bridge.configure(c);
 }
 
@@ -805,22 +805,16 @@ bool MyMesh::saveBridgeSettings() {
   File f = fs->open(kBridgeFile, "w");
   if (!f) return false;
   const MQTTBridgeConfig& c = bridge.config();
-  f.printf("unlocked=%d\nenabled=%d\nhost=%s\nport=%u\nusername=%s\npassword=%s\nsecret=%s\ndelay=%u\nsource=%s\ntoLora=%d\n",
-           farscape.isMqttPageOn() ? 1 : 0, c.enabled ? 1 : 0, c.host, (unsigned)c.port, c.username, c.password,
+  f.printf("enabled=%d\nhost=%s\nport=%u\nusername=%s\npassword=%s\nsecret=%s\ndelay=%u\nsource=%s\ntoLora=%d\n",
+           c.enabled ? 1 : 0, c.host, (unsigned)c.port, c.username, c.password,
            c.secret, (unsigned)c.delay_ms, c.source == MQTTBridgeConfig::kSourceHeard ? "heard" : "sent",
            c.to_lora ? 1 : 0);
   f.close();
   return true;
 }
 
-bool MyMesh::setBridgeUnlocked(bool on) {
-  farscape.setMqttPage(on);
-  if (!on && bridge.config().enabled) {  // hidden again: the bridge goes off too
-    MQTTBridgeConfig c = bridge.config();
-    c.enabled = false;
-    bridge.configure(c);
-  }
-  return saveBridgeSettings();
+void MyMesh::setBridgeUnlocked(bool on) {
+  farscape.setMqttPage(on);  // not saved: hidden again after a restart, while the bridge carries on as set
 }
 
 bool MyMesh::handleBridgeApi(bool is_post, const char* op, const char* query, const char* body, size_t body_len,
@@ -829,16 +823,14 @@ bool MyMesh::handleBridgeApi(bool is_post, const char* op, const char* query, co
   *status = 200;
 
   if (is_post && strcmp(op, "mqtt-unlock") == 0) {
-    // ?on=1 shows the /mqtt page (the web page's hidden switch, as the T-Deck's); ?on=0 hides it and turns the bridge off
+    // ?on=1 shows the /mqtt page (the web page's hidden switch, as the T-Deck's); ?on=0 hides it. The bridge isn't
+    // changed, and the page is hidden again after a restart.
     char v[4];
     if (!queryValue(query, "on", v, sizeof(v))) {
       error(j, status, 400, "missing on");
       return true;
     }
-    if (!setBridgeUnlocked(v[0] == '1')) {
-      error(j, status, 500, "couldn't save");
-      return true;
-    }
+    setBridgeUnlocked(v[0] == '1');
     j.raw("{\"ok\":true}");
     return true;
   }
@@ -860,8 +852,7 @@ bool MyMesh::handleBridgeApi(bool is_post, const char* op, const char* query, co
     memcpy(text, body, body_len);
     text[body_len] = 0;
     MQTTBridgeConfig c = bridge.config();
-    bool unlocked = true;
-    const char* why = applyBridgeText(c, unlocked, text);
+    const char* why = applyBridgeText(c, text);
     if (why != nullptr) {
       error(j, status, 400, why);
       return true;
