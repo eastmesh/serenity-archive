@@ -20,6 +20,41 @@ bridge:
 
 The radio keeps its own identity: it isn't a separate repeater node.
 
+Supported boards
+----------------
+The bridge is built into 42 of the 55 Serenity builds (the build names below,
+without "_companion_radio_web"):
+
+  DakeFPV_2_4G_Nano_Pro, DFRobot_LoRaWAN_ESP32S3, Heltec_ct62, Heltec_E213,
+  Heltec_E290, heltec_rc32, heltec_rc32_without_display, Heltec_T190,
+  heltec_tracker_v2, Heltec_v2, Heltec_v3, heltec_v4, heltec_v4_r8,
+  heltec_v4_r8_tft, heltec_v4_tft, Heltec_Wireless_Paper,
+  Heltec_Wireless_Tracker, Heltec_WSL3, LilyGo_TBeam_1W, LilyGo_TDeck,
+  LilyGo_TETH_Elite_sx1262, LilyGo_Tlora_C6, LilyGo_TLora_V2_1_1_6,
+  M5Stack_Unit_C6L, Meshadventurer_sx1262, Meshadventurer_sx1268, Meshimi,
+  meshnology_w12, RAK_3112, Station_G2, T_Beam_S3_Supreme_SX1262,
+  Tbeam_SX1262, Tbeam_SX1276, ThinkNode_M7, ThinkNode_M9,
+  unified_esp32c3_lr1121_rx, Waveshare_S3_LR1121, WHY2025_badge, Xiao_C6,
+  Xiao_S3, Xiao_S3_LoRa2021F33-2G4, Xiao_S3_WIO
+
+Not on these 13: they have a 1.25 MB app partition and the bridge (about
+125-155 KB, mostly the TLS and WebSocket code ESP-IDF's MQTT client always
+links in) doesn't fit:
+
+  Ebyte_EoRa-S3, Generic_E22_sx1262, Generic_E22_sx1268, LilyGo_T3S3_sx1262,
+  LilyGo_T3S3_sx1276, nibble_screen_connect, nibble_zero_connect,
+  Station_G3_ESP32, Tenstar_C3_sx1262, Tenstar_C3_sx1268, ThinkNode_M2,
+  ThinkNode_M5, Xiao_C3
+
+Measured flash use with the bridge, for example: Heltec V3 42%, T-Beam 74%,
+Xiao C6 78%, Xiao S3 41%, T-Deck 24%. Xiao C3 would need 101%, Generic E22
+105%. A smaller MQTT client of our own (plain MQTT over TCP is all the bridge
+needs) would be about 10 KB and would fit these too.
+
+Boards without PSRAM run the bridge from internal RAM: about 3.5 KB always,
+plus the MQTT task and buffers (roughly 10 KB) while it's connected. Not yet
+tried on real hardware without PSRAM.
+
 Turning it on
 -------------
 Either way turns on the same hidden switch (kept on the device):
@@ -61,8 +96,8 @@ From the broker:
     heard over LoRa, so messages for you show up on the device, web page and
     app.
   - "Send packets from the broker out over LoRa" (on by default): they are
-    also sent out over LoRa from the radio to the mesh around it, as a repeater would, even
-    when the companion's own repeat is off. Hop limits still apply. Direct
+    also sent out over LoRa from the radio to the mesh around it, as a
+    repeater would, even when the companion's own repeat is off. Hop limits still apply. Direct
     (routed) packets go out only when their path names this radio, as on any
     repeater. Turn it off to keep bridged packets to this radio alone.
   - This doesn't check the off-grid repeat frequency limits that MeshCore
@@ -94,8 +129,9 @@ Where it lives in the code
   - src/helpers/web/companion/mqtt.html: the /mqtt page (regenerate
     CompanionPanelHtml.h with tools/build-companion-panel.py after editing).
   - src/helpers/web/WebPanelServer.cpp: the /mqtt route.
-  - All of it is behind -D FARSCAPE_MQTT_BRIDGE=1, set only in
-    variants/lilygo_tdeck/platformio.ini. Other boards are built without it.
+  - All of it is behind -D FARSCAPE_MQTT_BRIDGE=1 and +<helpers/bridges/*.cpp>
+    in each supported board's *_companion_radio_web env. A new board gets the
+    bridge by adding both lines, if it has more than a 1.25 MB app partition.
 
 Trying the page without a device
 --------------------------------
