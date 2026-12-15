@@ -1,14 +1,14 @@
-Hidden feature: MQTT mesh bridge (T-Deck only)
-================================================
+Hidden feature: MQTT mesh bridge
+================================
 
 Not in the docs or the change log on purpose. This file is the only write-up.
 
 What it is
 ----------
-The LilyGo T-Deck build (LilyGo_TDeck_companion_radio_web) can link its LoRa
-mesh to other radios through an MQTT broker you run, like MeshCore-EastMesh's
+Serenity builds (see "Supported boards" below) can link their LoRa mesh to
+other radios through an MQTT broker you run, like MeshCore-EastMesh's
 observer and room server bridges. It uses the same wire format and topic, so a
-T-Deck with the same broker and bridge secret joins an existing EastMesh
+radio with the same broker and bridge secret joins an existing EastMesh
 bridge:
 
   - topic: meshcore/bridge/packets (fixed)
@@ -18,7 +18,7 @@ bridge:
     blank on the page to use it; type one to use your own
   - plain MQTT over TCP (default port 1883); no TLS or WebSockets
 
-The T-Deck keeps its own identity: it isn't a separate repeater node.
+The radio keeps its own identity: it isn't a separate repeater node.
 
 Turning it on
 -------------
@@ -28,7 +28,7 @@ Either way turns on the same hidden switch (kept on the device):
   Firmware 7 times, each within a second and a half of the last. A hidden
   "MQTT bridge" section appears with "Show the MQTT bridge page". Tick it.
 
-  On the T-Deck: go to the Device tab and type: skippy
+  On a T-Deck (only): go to the Device tab and type: skippy
   A hidden row, "MQTT bridge page", appears at the bottom of the list. Click
   or tap it to turn the page On.
 
@@ -51,17 +51,17 @@ While the page is hidden, /mqtt and its API answer 404.
 What crosses the bridge
 -----------------------
 To the broker ("Send to the broker"):
-  - What it sends (default): everything the T-Deck transmits, which is its own
+  - What it sends (default): everything the radio transmits, which is its own
     messages and adverts, plus anything it repeats when the companion's repeat
     is on.
   - Everything it hears: that, plus every packet it receives over LoRa.
 
 From the broker:
-  - Packets are handled by the T-Deck after the delay (default 500 ms), as if
+  - Packets are handled by the radio after the delay (default 500 ms), as if
     heard over LoRa, so messages for you show up on the device, web page and
     app.
   - "Send packets from the broker out over LoRa" (on by default): they are
-    also sent out over LoRa from the T-Deck to the mesh around it, as a repeater would, even
+    also sent out over LoRa from the radio to the mesh around it, as a repeater would, even
     when the companion's own repeat is off. Hop limits still apply. Direct
     (routed) packets go out only when their path names this radio, as on any
     repeater. Turn it off to keep bridged packets to this radio alone.
