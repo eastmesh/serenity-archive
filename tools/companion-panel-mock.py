@@ -56,6 +56,9 @@ dev = {
     "autoadd_config": 0,
     "autoadd_hops": 0,
     "history": [],
+    # the MQTT bridge (FARSCAPE_MQTT_BRIDGE builds: the T-Deck); "unlocked" is the hidden /mqtt page being on
+    "mqtt": {"unlocked": False, "enabled": False, "host": "", "port": 1883, "username": "", "password": "",
+             "secret": "LVSITANOS", "delay": 500, "source": "sent", "toLora": True},
 }
 NAMES = ["Alice", "Bob 🚲", "Desk Node", "Hilltop Repeater", "Cafe Room", "Weather Sensor", "Carol"]
 TYPES = [1, 1, 1, 2, 3, 4, 1]
@@ -82,6 +85,65 @@ def add(**m):
 def touch(m):
     dev["rev"] += 1
     m["rev"] = dev["rev"]
+
+
+def mqtt_reply():
+    """As MyMesh::handleBridgeApi's GET reply."""
+    m = dev["mqtt"]
+    connected = m["enabled"] and bool(m["host"]) and wifi_connected()
+    state = ("off" if not m["enabled"] else "no broker set" if not m["host"] else "connected" if connected
+             else "waiting for Wi-Fi")
+    return {"enabled": m["enabled"], "host": m["host"], "port": m["port"], "username": m["username"],
+            "password": bool(m["password"]), "secret": "" if m["secret"] == "LVSITANOS" else m["secret"], "delay": m["delay"], "source": m["source"],
+            "toLora": m["toLora"], "repeat": False, "topic": "meshcore/bridge/packets", "wifi": wifi_connected(),
+            "connected": connected, "state": state, "sent": 12 if connected else 0, "received": 30 if connected else 0,
+            "rejected": 0}
+
+
+def mqtt_apply(text):
+    """As applyBridgeText: "key=value" lines onto a copy of the settings. Returns (settings, error)."""
+    m = dict(dev["mqtt"])
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        printable = all(ord(c) >= 0x20 and ord(c) != 0x7f for c in v)
+        if k == "enabled":
+            m["enabled"] = v[:1] == "1"
+        elif k == "host":
+            if not re.fullmatch(r"[A-Za-z0-9._-]*", v) or len(v) >= 64:
+                return None, "use a host name or address only, without http:// or a port"
+            m["host"] = v
+        elif k == "port":
+            n = int(v) if v.isdigit() else 0
+            if not 1 <= n <= 65535:
+                return None, "use a port from 1 to 65535"
+            m["port"] = n
+        elif k == "username":
+            if len(v.encode()) >= 65 or not printable:
+                return None, "username too long"
+            m["username"] = v
+        elif k == "password":
+            if len(v.encode()) >= 96 or not printable:
+                return None, "password too long"
+            m["password"] = v
+        elif k == "secret":
+            if len(v.encode()) >= 16 or not printable:
+                return None, "use a bridge secret of up to 15 characters"
+            m["secret"] = v or "LVSITANOS"  # empty: the default
+        elif k == "delay":
+            n = int(v) if v.isdigit() else -1
+            if not 0 <= n <= 10000:
+                return None, "use a delay from 0 to 10000 ms"
+            m["delay"] = n
+        elif k == "source":
+            if v not in ("sent", "heard"):
+                return None, "source is sent or heard"
+            m["source"] = v
+        elif k == "toLora":
+            m["toLora"] = v[:1] == "1"
+    return m, None
 
 
 def wifi_connected():
@@ -488,6 +550,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, (PAGES / "portal.html").read_bytes(), "text/html; charset=utf-8")
         if url.path == "/app":
             return self.send(200, (PAGES / "app.html").read_bytes(), "text/html; charset=utf-8")
+        if url.path == "/mqtt":
+            if not dev["mqtt"]["unlocked"]:
+                return self.send(404, b"Not found", "text/plain")
+            return self.send(200, (PAGES / "mqtt.html").read_bytes(), "text/html; charset=utf-8")
         if url.path == "/favicon.ico":
             return self.send(404, b"", "text/plain")
         if url.path == "/api/farscape":
@@ -552,6 +618,14 @@ class Handler(BaseHTTPRequestHandler):
                 dev["channels"].append({"i": i, "name": body.decode() or "#from-app"})
                 dev["cfg"] += 1
             return self.send(200, {"ok": True, "i": i})
+        if url.path == "/mock/mqtt-unlock":
+            # mock only: the T-Deck's hidden Device row (type "skippy" there), ?on=0 or 1, with no sign-in
+            on = parse_qs(url.query).get("on", ["1"])[0] == "1"
+            with lock:
+                dev["mqtt"]["unlocked"] = on
+                if not on:
+                    dev["mqtt"]["enabled"] = False
+            return self.send(200, {"ok": True})
         if not self.authed():
             return self.send(401, b"Unauthorized", "text/plain")
         if url.path == "/api/command":
@@ -645,6 +719,7 @@ class Handler(BaseHTTPRequestHandler):
                     "contacts": len(CONTACTS), "maxContacts": MAX_CONTACTS, "appConnected": dev["app_connected"],
                     "autoAdd": {"manual": dev["manual_add"], "config": dev["autoadd_config"],
                                 "hops": dev["autoadd_hops"]},
+                    "mqtt": {"unlocked": dev["mqtt"]["unlocked"]},
                     "channels": dev["channels"]})
             if not post and op == "contacts":
                 off = int(arg("offset", 0))
@@ -757,6 +832,25 @@ class Handler(BaseHTTPRequestHandler):
                 dev["autoadd_config"], dev["autoadd_hops"] = config, hops
                 dev["cfg"] += 1
                 return self.send(200, {"ok": True})
+            if post and op == "mqtt-unlock":
+                if arg("on") is None:
+                    return self.send(400, {"error": "missing on"})
+                dev["mqtt"]["unlocked"] = arg("on") == "1"
+                if not dev["mqtt"]["unlocked"]:
+                    dev["mqtt"]["enabled"] = False
+                return self.send(200, {"ok": True})
+            if op == "mqtt":
+                if not dev["mqtt"]["unlocked"]:
+                    return self.send(404, {"error": "not found"})
+                if not post:
+                    return self.send(200, mqtt_reply())
+                m, why = mqtt_apply(body.decode("utf-8", "replace"))
+                if why is None and m["enabled"] and not m["host"]:
+                    why = "set the broker's host first"
+                if why is not None:
+                    return self.send(400, {"error": why})
+                dev["mqtt"] = m
+                return self.send(200, {"ok": True})
             if post and op in ("advert", "clock"):
                 return self.send(200, {"ok": True})
         self.send(404, b"Unknown op", "text/plain")
@@ -768,10 +862,13 @@ def main():
     ap.add_argument("--quiet", action="store_true", help="no made-up traffic")
     ap.add_argument("--seed", type=int, help="repeatable made-up data (for screenshots)")
     ap.add_argument("--app-connected", action="store_true", help="report a MeshCore app as connected")
+    ap.add_argument("--mqtt", action="store_true",
+                    help="start with the hidden MQTT bridge page (/mqtt) on, as after typing skippy on a T-Deck")
     ap.add_argument("--setup-network", action="store_true",
                     help="start with no Wi-Fi saved, on the setup network, with its captive portal")
     args = ap.parse_args()
     dev["app_connected"] = args.app_connected
+    dev["mqtt"]["unlocked"] = args.mqtt
     if args.setup_network:
         dev["setup_network"] = True
         dev["ssid"] = ""

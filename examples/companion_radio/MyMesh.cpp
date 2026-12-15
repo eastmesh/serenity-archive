@@ -491,8 +491,22 @@ bool MyMesh::filterRecvFloodPacket(mesh::Packet* packet) {
 }
 
 bool MyMesh::allowPacketForward(const mesh::Packet* packet) {
+#if defined(FARSCAPE_WEB) && defined(FARSCAPE_MQTT_BRIDGE)
+  // packets from the bridge go on the air whether or not the radio repeats
+  if (bridge.config().to_lora && bridge.wasBridgedIn(packet)) return true;
+#endif
   return _prefs.isRepeatEn();
 }
+
+#if defined(FARSCAPE_WEB) && defined(FARSCAPE_MQTT_BRIDGE)
+void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
+  if (bridge.config().source == MQTTBridgeConfig::kSourceHeard) bridge.sendPacket(packet);
+}
+
+void MyMesh::logTx(mesh::Packet* packet, int len) {
+  bridge.sendPacket(packet);  // what this radio sends (its own and what it repeats) always goes to the broker
+}
+#endif
 
 void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis) {
   if (scope.isNull()) {
@@ -911,7 +925,11 @@ void MyMesh::onSendTimeout() {}
 
 MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMeshTables &tables, DataStore& store)
     : BaseChatMesh(radio, *new ArduinoMillis(), rng, rtc, *new StaticPoolPacketManager(16), tables),
-      _serial(NULL), telemetry(MAX_PACKET_PAYLOAD - 4), _store(&store), _listener(NULL), _iter(0) {
+      _serial(NULL), telemetry(MAX_PACKET_PAYLOAD - 4), _store(&store), _listener(NULL), _iter(0)
+#if defined(FARSCAPE_WEB) && defined(FARSCAPE_MQTT_BRIDGE)
+      , bridge(_mgr)
+#endif
+{
   _iter_started = false;
   _cli_rescue = false;
   cli_command[0] = 0;
@@ -1028,6 +1046,9 @@ void MyMesh::begin() {
 #if defined(FARSCAPE_WEB)
   board.setInhibitSleep(true);  // Wi-Fi stays up for the web interface
   farscape.begin(_store->getPrimaryFS(), this, _prefs.wifi_ssid, _prefs.wifi_pwd, self_id.pub_key);
+#endif
+#if defined(FARSCAPE_WEB) && defined(FARSCAPE_MQTT_BRIDGE)
+  loadBridgeSettings();
 #endif
 }
 
@@ -2669,6 +2690,9 @@ void MyMesh::loop() {
 
 #if defined(FARSCAPE_WEB)
   farscape.loop();
+#endif
+#if defined(FARSCAPE_WEB) && defined(FARSCAPE_MQTT_BRIDGE)
+  bridge.loop(farscape.isStationUp());
 #endif
 }
 

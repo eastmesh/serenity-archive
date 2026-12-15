@@ -149,6 +149,7 @@ nav button[aria-pressed=true]{background:var(--active)}
 .sheet hr{border:0;border-top:1px solid var(--border);margin:14px 0 0}
 .indent{padding-left:26px}
 .hidden{display:none!important}
+#fwInfo{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 @media (max-width:720px){
   .side{width:100%;border-right:0}
   .main.in-conv .side{display:none}
@@ -308,6 +309,12 @@ nav button[aria-pressed=true]{background:var(--active)}
         <div class="row" style="margin-top:8px"><input type="file" id="fwFile" accept=".bin"><button id="fwUpload">Install</button></div>
         <p class="note">Use the <b>firmware.bin</b> for this board (not the merged file). The device restarts when it's done.</p>
         <div class="out-line" id="fwOut"></div>
+      </section>
+      <section id="mqttSection" class="hidden">
+        <h3>MQTT bridge</h3>
+        <div class="row"><label class="check"><input type="checkbox" id="mqttPage"> Show the MQTT bridge page</label></div>
+        <p class="note" id="mqttNote"></p>
+        <div class="out-line" id="mqttOut"></div>
       </section>
       <section>
         <h3>Restart</h3>
@@ -1344,6 +1351,7 @@ nav button[aria-pressed=true]{background:var(--active)}
     renderTimeZone();
     renderAutoAdd();
     $("fwInfo").textContent = "Running " + state.version + ". Message history on the device: " + state.historySize + " messages.";
+    renderMqtt();
   }
   // The device's own network, kept on with a WPA/WPA2 password so old devices can join it too.
   var apEdited = false;
@@ -1532,6 +1540,41 @@ nav button[aria-pressed=true]{background:var(--active)}
     $("netpill").textContent = "Restarting…";
   });
   $("signOut").addEventListener("click", signOut);
+  // The hidden MQTT bridge (builds that have one): tapping the firmware version 7 times shows its section.
+  var fwTaps = 0, fwTapAt = 0, mqttShown = false;
+  $("fwInfo").addEventListener("click", function () {
+    if (!state || !state.mqtt) return;
+    var now = Date.now();
+    fwTaps = now - fwTapAt < 1500 ? fwTaps + 1 : 1;
+    fwTapAt = now;
+    if (fwTaps >= 7 && !mqttShown) { mqttShown = true; renderMqtt(); $("mqttSection").scrollIntoView({ block: "nearest" }); }
+  });
+  function renderMqtt() {
+    var m = state && state.mqtt;
+    var on = !!(m && m.unlocked);
+    $("mqttSection").classList.toggle("hidden", !(m && (on || mqttShown)));
+    if (!m) return;
+    $("mqttPage").checked = on;
+    var note = $("mqttNote");
+    note.textContent = "";
+    if (on) {
+      note.appendChild(document.createTextNode("Set up the bridge on its "));
+      var a = document.createElement("a");
+      a.href = "/mqtt"; a.textContent = "settings page";
+      note.appendChild(a);
+      note.appendChild(document.createTextNode(". Turning this off turns the bridge off too."));
+    } else {
+      note.textContent = "Off: the page and the bridge are off and hidden.";
+    }
+  }
+  $("mqttPage").addEventListener("change", function () {
+    var on = $("mqttPage").checked;
+    $("mqttOut").textContent = "";
+    apiJson("mqtt-unlock", { on: on ? 1 : 0 }, "").then(function () { return loadState(); }).catch(function (e) {
+      $("mqttOut").textContent = "Not changed: " + e.message;
+      renderMqtt();
+    });
+  });
   $("fwUpload").addEventListener("click", function () {
     var f = $("fwFile").files[0];
     if (!f) { $("fwOut").textContent = "Choose a firmware.bin file first."; return; }

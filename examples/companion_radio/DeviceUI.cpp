@@ -446,6 +446,11 @@ struct UITask::State {
   int settings_sel = 0, settings_top = 0;
   bool reset_armed = false;  // Reset settings asks for a second click
   bool quick = false;        // the quick settings panel is open
+#if defined(FARSCAPE_MQTT_BRIDGE)
+  // Typing "skippy" on the Device screen shows the row that turns the hidden /mqtt web page on and off.
+  char secret_keys[7] = {0};
+  bool mqtt_shown = false;
+#endif
   int quick_sel = 0;
   Screen prompt_from = kDevice;  // where a prompt goes back to
   int preset_sel = 0, preset_top = 0;
@@ -1843,8 +1848,37 @@ struct UITask::State {
     dirty = true;
   }
 
+#if defined(FARSCAPE_MQTT_BRIDGE)
+  bool mqttRowShown() const { return mqtt_shown || mesh->farscape.isMqttPageOn(); }
+  void noteDeviceKey(char c) {
+    const size_t n = sizeof(secret_keys) - 1;
+    memmove(secret_keys, secret_keys + 1, n - 1);
+    secret_keys[n - 1] = (char)tolower((unsigned char)c);
+    secret_keys[n] = 0;
+    if (strcmp(secret_keys, "skippy") == 0 && !mqttRowShown()) {
+      mqtt_shown = true;
+      sel[kDevice] = kDeviceActions;  // the new row
+    }
+  }
+  void toggleMqttPage() {
+    const bool on = !mesh->farscape.isMqttPageOn();
+    if (!mesh->setBridgeUnlocked(on)) {
+      showToast("Couldn't save", kError, 2000);
+    } else if (on) {
+      showToast("MQTT bridge page on: /mqtt on the web page", kGood, 3000);
+    } else {
+      showToast("MQTT bridge page off, bridge off", kMuted, 2500);
+    }
+  }
+  int deviceActions() const { return kDeviceActions + (mqttRowShown() ? 1 : 0); }
+#else
+  int deviceActions() const { return kDeviceActions; }
+#endif
+  // Rows are a little shorter when the hidden row is shown, so the information above still fits.
+  int deviceRowH() const { return deviceActions() > kDeviceActions ? kDeviceRowH - 3 : kDeviceRowH; }
+
   void handleTab(int ev) {
-    const int count = screen == kDevice ? kDeviceActions : visible_count;
+    const int count = screen == kDevice ? deviceActions() : visible_count;
     int& s = sel[tab];
     if (ev == TDeckInput::kLeft) {
       switchTab(-1);
@@ -1880,12 +1914,19 @@ struct UITask::State {
         else if (s == 1) sendAdvert(true);
         else if (s == 2) startPrompt(kWifiName);
         else if (s == 3) startPrompt(kCommand);
-        else openSettings();
+        else if (s == 4) openSettings();
+#if defined(FARSCAPE_MQTT_BRIDGE)
+        else if (s == kDeviceActions && mqttRowShown()) toggleMqttPage();
+#endif
       }
     } else if (screen != kDevice && ev == TDeckInput::kBackspace) {
       const size_t n = strlen(filter);
       if (n > 0) filter[n - 1] = 0;
       sel[tab] = top[tab] = 0;
+#if defined(FARSCAPE_MQTT_BRIDGE)
+    } else if (screen == kDevice && ev >= 0x20 && ev < 0x7F) {
+      noteDeviceKey((char)ev);
+#endif
     } else if (screen != kDevice && ev >= 0x20 && ev < 0x7F) {
       const size_t n = strlen(filter);
       if (n + 1 < sizeof(filter)) {
@@ -2653,19 +2694,30 @@ struct UITask::State {
       drawText(g, kSmall, 8, y + 10, "in Settings on the web page.", kWarn);
     }
 
-    static const char* const kActions[kDeviceActions] = {"Send advert (nearby)", "Send advert (whole mesh)",
-                                                         "Wi-Fi network", "Run a command", "Settings"};
-    const int top_y = H - kFooterH - kDeviceActions * kDeviceRowH;
-    for (int i = 0; i < kDeviceActions; i++) {
-      const int ry = top_y + i * kDeviceRowH;
-      if (i == sel[kDevice]) g.fillRect(0, ry, W, kDeviceRowH, kSelected);
-      addHit(0, ry, W, kDeviceRowH, kHitRow, i);
-      drawText(g, kBody, 12, ry + 16, kActions[i], kText);
+    static const char* const kActions[kDeviceActions + 1] = {"Send advert (nearby)", "Send advert (whole mesh)",
+                                                             "Wi-Fi network", "Run a command", "Settings",
+                                                             "MQTT bridge page"};
+    const int rows = deviceActions(), row_h = deviceRowH();
+    if (sel[kDevice] >= rows) sel[kDevice] = rows - 1;
+    const int top_y = H - kFooterH - rows * row_h;
+    for (int i = 0; i < rows; i++) {
+      const int ry = top_y + i * row_h;
+      if (i == sel[kDevice]) g.fillRect(0, ry, W, row_h, kSelected);
+      addHit(0, ry, W, row_h, kHitRow, i);
+      drawText(g, kBody, 12, ry + row_h - 6, kActions[i], kText);
+#if defined(FARSCAPE_MQTT_BRIDGE)
+      if (i == kDeviceActions) {
+        const bool on = mesh->farscape.isMqttPageOn();
+        const char* v = !on ? "Off" : !mesh->bridge.config().enabled ? "On, bridge off"
+                        : mesh->bridge.isConnected() ? "On, connected" : "On, not connected";
+        drawRight(g, kSmall, W - 10, ry + row_h - 8, v, on ? kAccent : kMuted);
+      }
+#endif
       if (i == 2) {
         screenText(net.getWifiSSID()[0] ? net.getWifiSSID() : "not set", s, sizeof(s));
         char clipped[24];
         StrHelper::strncpy(clipped, s, sizeof(clipped));
-        drawRight(g, kSmall, W - 10, ry + 14, clipped, kMuted);
+        drawRight(g, kSmall, W - 10, ry + row_h - 8, clipped, kMuted);
       }
     }
     drawTabs(g);

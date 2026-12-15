@@ -1,0 +1,98 @@
+Hidden feature: MQTT mesh bridge (T-Deck only)
+================================================
+
+Not in the docs or the change log on purpose. This file is the only write-up.
+
+What it is
+----------
+The LilyGo T-Deck build (LilyGo_TDeck_companion_radio_web) can link its LoRa
+mesh to other radios through an MQTT broker you run, like MeshCore-EastMesh's
+observer and room server bridges. It uses the same wire format and topic, so a
+T-Deck with the same broker and bridge secret joins an existing EastMesh
+bridge:
+
+  - topic: meshcore/bridge/packets (fixed)
+  - each message: 0xC03E, then a Fletcher-16 checksum and the raw mesh packet,
+    both XORed with the bridge secret
+  - default bridge secret: LVSITANOS (EastMesh's default). Leave the secret
+    blank on the page to use it; type one to use your own
+  - plain MQTT over TCP (default port 1883); no TLS or WebSockets
+
+The T-Deck keeps its own identity: it isn't a separate repeater node.
+
+Turning it on
+-------------
+Either way turns on the same hidden switch (kept on the device):
+
+  On the web page: open Settings and tap or click the "Running v..." line under
+  Firmware 7 times, each within a second and a half of the last. A hidden
+  "MQTT bridge" section appears with "Show the MQTT bridge page". Tick it.
+
+  On the T-Deck: go to the Device tab and type: skippy
+  A hidden row, "MQTT bridge page", appears at the bottom of the list. Click
+  or tap it to turn the page On.
+
+Then open the bridge's settings page (the link in that section, or
+http://<device>/mqtt), set the broker host and port, username, password and
+bridge secret, tick "Bridge on" and Save. The device needs to be on a Wi-Fi
+network (not only its setup network) to reach the broker.
+
+Turning the switch off again hides the page and turns the bridge off (the
+settings are kept). While it is off, /mqtt and its API answer 404. The section
+on the web page and the row on the T-Deck stay shown while the switch is on;
+once it is off they hide again after a reload or restart, until unlocked again.
+
+What crosses the bridge
+-----------------------
+To the broker ("Send to the broker"):
+  - What it sends (default): everything the T-Deck transmits, which is its own
+    messages and adverts, plus anything it repeats when the companion's repeat
+    is on.
+  - Everything it hears: that, plus every packet it receives over LoRa.
+
+From the broker:
+  - Packets are handled by the T-Deck after the delay (default 500 ms), as if
+    heard over LoRa, so messages for you show up on the device, web page and
+    app.
+  - "Send packets from the broker out over LoRa" (on by default): they are
+    also sent out over LoRa from the T-Deck to the mesh around it, as a repeater would, even
+    when the companion's own repeat is off. Hop limits still apply. Direct
+    (routed) packets go out only when their path names this radio, as on any
+    repeater. Turn it off to keep bridged packets to this radio alone.
+  - This doesn't check the off-grid repeat frequency limits that MeshCore
+    applies to client repeat.
+
+Each packet is sent to the broker once: packets that came from the broker
+aren't sent back, so two bridge nodes that hear each other don't loop.
+
+Before using it
+---------------
+Every bridged packet is sent again over LoRa on the other side, so bridged
+meshes carry more traffic. Ask the people who run a mesh before bridging into
+it. The broker connection isn't encrypted: use a broker with a username and
+password on a network you trust. Messages stay MeshCore-encrypted end to end.
+
+Where it lives in the code
+--------------------------
+  - src/helpers/bridges/MQTTBridge.{h,cpp}: the bridge. The ESP-IDF MQTT task
+    only queues incoming messages; they are checked and handed to the mesh on
+    the main loop.
+  - examples/companion_radio/MyMesh.cpp: logRx/logTx/allowPacketForward/loop
+    hooks.
+  - examples/companion_radio/MyMeshWeb.cpp: settings file /farscape_mqtt
+    (key=value lines, broker password in plain text, like the Wi-Fi password),
+    the op=mqtt API, setBridgeUnlocked().
+  - examples/companion_radio/DeviceUI.cpp: the "skippy" unlock and hidden row.
+  - src/helpers/web/companion/app.html: the version-tap unlock and the hidden
+    Settings section (op=mqtt-unlock).
+  - src/helpers/web/companion/mqtt.html: the /mqtt page (regenerate
+    CompanionPanelHtml.h with tools/build-companion-panel.py after editing).
+  - src/helpers/web/WebPanelServer.cpp: the /mqtt route.
+  - All of it is behind -D FARSCAPE_MQTT_BRIDGE=1, set only in
+    variants/lilygo_tdeck/platformio.ini. Other boards are built without it.
+
+Trying the page without a device
+--------------------------------
+  python3 tools/companion-panel-mock.py --mqtt
+or tap the version line 7 times in the mock's Settings (POST
+/mock/mqtt-unlock?on=1 to the mock stands in for typing "skippy").

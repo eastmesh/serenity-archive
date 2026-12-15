@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Serenity · MQTT bridge</title>
+<link rel="icon" type="image/png" href="/favicon.ico">
+<style>
+:root{--ink:#ebeff2;--muted:#b8c4cd;--surface:#202326;--input:#262e33;--button:#293238;--border:#52616b;--body:#13171a;--accent:#7cdbc2;--accent-ink:#0d1f1a;--bad:#ff8a80;--warn:#ffcc80;--ok:#7cdbc2}
+@media (prefers-color-scheme:light){:root{--ink:#1c2328;--muted:#4f5d66;--surface:#ffffff;--input:#f2f5f7;--button:#e6ecef;--border:#b9c4cc;--body:#e9eef1;--accent:#1f7a66;--accent-ink:#ffffff;--bad:#b3261e;--warn:#8a5a00;--ok:#1f7a66}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--body);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--button);border:1px solid var(--border);border-radius:9px;min-height:36px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button[disabled]{opacity:.55;cursor:default}
+input,select{background:var(--input);border:1px solid var(--border);border-radius:9px;padding:8px 10px;min-height:36px}
+input:focus,select:focus,button:focus{outline:2px solid var(--accent);outline-offset:1px}
+header{display:flex;align-items:center;gap:10px;padding:8px 12px;padding-top:calc(8px + env(safe-area-inset-top));background:var(--surface);border-bottom:1px solid var(--border)}
+.wordmark{font:600 21px/1 Georgia,"Times New Roman",serif;letter-spacing:.02em}
+.title{color:var(--muted);font-size:13px}
+.spacer{flex:1}
+a{color:var(--accent)}
+header a{display:inline-flex;align-items:center;min-height:36px;padding:0 4px}
+main{padding:14px 12px calc(14px + env(safe-area-inset-bottom))}
+section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;margin:0 auto 14px;max-width:640px}
+h3{margin:0 0 10px;font-size:15px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.row label{min-width:120px;color:var(--muted);font-size:14px}
+.row label.check{min-width:0;display:flex;gap:8px;align-items:center;color:var(--ink)}
+.row label.check input{flex:none;min-height:0;min-width:0;width:18px;height:18px}
+.row input,.row select{flex:1;min-width:160px}
+.row input.short{flex:0 1 110px;min-width:90px}
+.note{color:var(--muted);font-size:13px;margin:6px 0 0}
+.indent{padding-left:26px}
+.out-line{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted);white-space:pre-wrap;margin-top:8px;min-height:18px}
+.state{font-weight:600}
+.state.ok{color:var(--ok)}.state.warn{color:var(--warn)}.state.bad{color:var(--bad)}
+.stats{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin-top:6px}
+.stats b{color:var(--ink);font-weight:600}
+.hidden{display:none}
+@media (pointer:coarse){.row label.check{min-height:44px}button{min-height:44px}}
+</style>
+</head>
+<body>
+<header>
+  <span class="wordmark">Serenity</span>
+  <span class="title">MQTT bridge</span>
+  <span class="spacer"></span>
+  <a href="/app">Back to chat</a>
+</header>
+<main>
+  <section id="offBox" class="hidden">
+    <h3>This page is turned off</h3>
+    <p class="note">Turn it on again in Settings on the chat page.</p>
+  </section>
+  <div id="pageBox" class="hidden">
+    <section>
+      <h3>Bridge</h3>
+      <div>Status: <span class="state" id="state">…</span></div>
+      <div class="stats">
+        <span>Sent to the broker <b id="sent">0</b></span>
+        <span>From the broker <b id="received">0</b></span>
+        <span>Rejected <b id="rejected">0</b></span>
+      </div>
+      <p class="note" id="topicNote"></p>
+    </section>
+    <section>
+      <h3>Settings</h3>
+      <div class="row"><label class="check"><input type="checkbox" id="enabled"> Bridge on</label></div>
+      <div class="row"><label for="host">Broker</label><input id="host" maxlength="63" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.1.10 or broker.example.net"></div>
+      <div class="row"><label for="port">Port</label><input id="port" class="short" type="number" min="1" max="65535" inputmode="numeric"></div>
+      <div class="row"><label for="username">Username</label><input id="username" maxlength="64" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off"></div>
+      <div class="row"><label for="password">Password</label><input id="password" type="password" maxlength="95" autocomplete="new-password"></div>
+      <div class="row indent hidden" id="clearPwdRow"><label class="check"><input type="checkbox" id="clearPwd"> Forget the saved password</label></div>
+      <div class="row"><label for="secret">Bridge secret</label><input id="secret" maxlength="15" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="Leave blank for the default"></div>
+      <p class="note" style="margin:-2px 0 10px">Every node on the bridge needs the same secret. Left blank, the radio uses MeshCore-EastMesh's default, so it can join their bridges.</p>
+      <div class="row"><label for="source">Send to the broker</label><select id="source">
+        <option value="sent">What it sends</option>
+        <option value="heard">Everything it hears</option>
+      </select></div>
+      <p class="note" style="margin:-2px 0 10px">What it sends: its own packets, and what it repeats. Everything it hears: every packet it receives over LoRa, as well as what it sends.</p>
+      <div class="row"><label class="check"><input type="checkbox" id="toLora"> Send packets from the broker out over LoRa</label></div>
+      <p class="note indent" id="toLoraNote" style="margin:-4px 0 10px"></p>
+      <div class="row"><label for="delay">Delay (ms)</label><input id="delay" class="short" type="number" min="0" max="10000" step="50" inputmode="numeric"></div>
+      <p class="note" style="margin:-2px 0 10px">How long a packet from the broker waits before the radio handles it.</p>
+      <div class="row"><button class="primary" id="save">Save</button></div>
+      <div class="out-line" id="out"></div>
+    </section>
+    <section>
+      <h3>Before you turn it on</h3>
+      <p class="note">Every packet that crosses the bridge is sent again over LoRa on the other side, so bridged meshes carry more traffic. Ask the people who run a mesh before bridging into it. The connection to the broker is plain MQTT over TCP without TLS, so use a broker with a username and password on a network you trust. Messages stay MeshCore-encrypted end to end.</p>
+    </section>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var token = null;
+  try { token = sessionStorage.getItem("farscape-token"); } catch (e) {}
+  if (!token) { location.replace("/"); return; }
+  function $(id) { return document.getElementById(id); }
+
+  function api(method, op, body) {
+    var opts = { method: method, cache: "no-store", headers: { "X-Auth-Token": token } };
+    if (body !== undefined) { opts.body = body; opts.headers["Content-Type"] = "text/plain;charset=utf-8"; }
+    return fetch("/api/farscape?op=" + op, opts).then(function (res) {
+      if (res.status === 401) {
+        try { sessionStorage.removeItem("farscape-token"); } catch (e) {}
+        location.replace("/");
+        throw new Error("Signed out");
+      }
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) { var err = new Error(data.error || ("Error " + res.status)); err.status = res.status; throw err; }
+        return data;
+      });
+    });
+  }
+
+  var cfg = null, filled = false;
+  function showStatus(c) {
+    var s = $("state");
+    s.textContent = c.state;
+    s.className = "state " + (c.connected ? "ok" : !c.enabled ? "" : c.state.indexOf("can't") >= 0 ? "bad" : "warn");
+    $("sent").textContent = c.sent;
+    $("received").textContent = c.received;
+    $("rejected").textContent = c.rejected;
+    $("topicNote").textContent = "Topic " + c.topic + (c.wifi ? "." : ". The radio isn't on a Wi-Fi network, which the bridge needs.");
+    renderToLoraNote();
+  }
+  function renderToLoraNote() {
+    if (!cfg) return;
+    $("toLoraNote").textContent = $("toLora").checked
+      ? "They go out from this radio to the mesh around it, as a repeater would send them."
+      : "They reach only this radio" + (cfg.repeat ? ", and the mesh through its repeating, which is on." : ": its repeating is off.");
+  }
+  function fill(c) {
+    $("enabled").checked = c.enabled;
+    $("host").value = c.host;
+    $("port").value = c.port;
+    $("username").value = c.username;
+    $("password").value = "";
+    $("password").placeholder = c.password ? "Saved (empty keeps it)" : "None";
+    $("clearPwd").checked = false;
+    $("clearPwdRow").className = c.password ? "row indent" : "row indent hidden";
+    $("secret").value = c.secret;
+    $("source").value = c.source;
+    $("toLora").checked = c.toLora;
+    $("delay").value = c.delay;
+    filled = true;
+  }
+  function load() {
+    return api("GET", "mqtt").then(function (c) {
+      cfg = c;
+      $("offBox").className = "hidden";
+      $("pageBox").className = "";
+      if (!filled) fill(c);
+      showStatus(c);
+    }).catch(function (e) {
+      if (e.status === 404) { $("pageBox").className = "hidden"; $("offBox").className = ""; }
+    });
+  }
+  $("toLora").addEventListener("change", renderToLoraNote);
+  $("save").addEventListener("click", function () {
+    var host = $("host").value.trim();
+    if (/[:\/\s]/.test(host)) { $("out").textContent = "Give the broker's host name or address only, without http:// or a port."; return; }
+    if ($("enabled").checked && !host) { $("out").textContent = "Give the broker's host first."; return; }
+    var lines = [
+      "enabled=" + ($("enabled").checked ? 1 : 0),
+      "host=" + host,
+      "port=" + ($("port").value || 1883),
+      "username=" + $("username").value,
+      "secret=" + $("secret").value,
+      "source=" + $("source").value,
+      "toLora=" + ($("toLora").checked ? 1 : 0),
+      "delay=" + ($("delay").value || 0)
+    ];
+    if ($("password").value) lines.push("password=" + $("password").value);
+    else if ($("clearPwd").checked) lines.push("password=");
+    $("save").disabled = true;
+    $("out").textContent = "Saving…";
+    api("POST", "mqtt", lines.join("\n") + "\n").then(function () {
+      $("out").textContent = "Saved.";
+      filled = false;
+      return load();
+    }).catch(function (e) {
+      $("out").textContent = "Not saved: " + e.message;
+    }).then(function () { $("save").disabled = false; });
+  });
+
+  load();
+  setInterval(function () { if (!document.hidden) load(); }, 3000);
+})();
+</script>
+</body>
+</html>

@@ -118,6 +118,9 @@ public:
                     size_t reply_size, int* status) override;
   bool handleEink(int what, const char* query, const char* body, const char* token, char* reply, size_t reply_size,
                   int* status) override;
+  // The hidden /mqtt page (FARSCAPE_MQTT_BRIDGE builds): set on the main loop, read on the httpd task.
+  bool isMqttPageOn() const override { return _mqtt_page; }
+  void setMqttPage(bool on) { _mqtt_page = on; }
 
 private:
   struct Job {
@@ -184,6 +187,7 @@ private:
   SemaphoreHandle_t _job_done;
   SemaphoreHandle_t _submit_mutex;
   Job* volatile _job;
+  volatile bool _mqtt_page = false;
 };
 
 #endif

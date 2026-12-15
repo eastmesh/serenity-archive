@@ -34,6 +34,8 @@ public:
     (void)what; (void)query; (void)body; (void)token; (void)reply; (void)reply_size; (void)status;
     return false;
   }
+  // True when the hidden /mqtt page is turned on (FARSCAPE_MQTT_BRIDGE builds). Called on the httpd task.
+  virtual bool isMqttPageOn() const { return false; }
 };
 
 class CaptivePortal;
@@ -91,6 +93,7 @@ private:
   static esp_err_t handleEinkCss(httpd_req_t* req);
   static esp_err_t handlePortal(httpd_req_t* req);
   static esp_err_t handlePortalDone(httpd_req_t* req);
+  static esp_err_t handleMqtt(httpd_req_t* req);
   static esp_err_t handleNotFound(httpd_req_t* req, httpd_err_code_t error);
 
   // Captive portal: true when the request came over the open setup network while the portal runs.

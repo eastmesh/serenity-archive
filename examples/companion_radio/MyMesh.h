@@ -73,6 +73,9 @@
 #if defined(FARSCAPE_WEB)
 #include "FarscapeWeb.h"
 #endif
+#if defined(FARSCAPE_WEB) && defined(FARSCAPE_MQTT_BRIDGE)
+#include <helpers/bridges/MQTTBridge.h>
+#endif
 
 /* -------------------------------------------------------------------------------------- */
 
@@ -134,6 +137,10 @@ protected:
   void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis=0) override;
 
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
+#if defined(FARSCAPE_WEB) && defined(FARSCAPE_MQTT_BRIDGE)
+  void logRx(mesh::Packet* packet, int len, float score) override;
+  void logTx(mesh::Packet* packet, int len) override;
+#endif
   bool isAutoAddEnabled() const override;
   bool shouldAutoAddContactType(uint8_t type) const override;
   bool shouldOverwriteWhenFull() const override;
@@ -220,6 +227,16 @@ public:
   // The e-reader page (MyMeshEink.cpp).
   bool handleEink(int what, const char* query, const char* body, const char* token, char* reply, size_t reply_size,
                   int* status);
+#endif
+#if defined(FARSCAPE_WEB) && defined(FARSCAPE_MQTT_BRIDGE)
+  // MQTT mesh bridge (MyMeshWeb.cpp), behind the hidden /mqtt page. Main loop only.
+  MQTTBridge bridge;
+  void loadBridgeSettings();
+  bool saveBridgeSettings();
+  // Shows or hides the /mqtt page (hiding it turns the bridge off), and saves.
+  bool setBridgeUnlocked(bool on);
+  bool handleBridgeApi(bool is_post, const char* op, const char* query, const char* body, size_t body_len,
+                       char* reply, size_t reply_size, int* status);
 #endif
 
 private:

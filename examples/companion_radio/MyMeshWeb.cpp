@@ -11,6 +11,9 @@
 namespace {
 
 constexpr uint32_t kMinSaneEpoch = 1735689600;  // 2025-01-01
+#ifndef FARSCAPE_BRIDGE_BODY_SIZE
+  #define FARSCAPE_BRIDGE_BODY_SIZE 640  // FARSCAPE_API_BODY_SIZE in WebPanelServer.cpp
+#endif
 
 // Contacts added or removed here are written to flash after this delay, as MyMesh does for the app's commands.
 #ifndef LAZY_CONTACTS_WRITE_DELAY
@@ -294,6 +297,9 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     j.raw(","); j.key("config"); j.u32(_prefs.autoadd_config);
     j.raw(","); j.key("hops"); j.u32(_prefs.autoadd_max_hops);
     j.raw("}");
+#if defined(FARSCAPE_MQTT_BRIDGE)
+    j.raw(","); j.key("mqtt"); j.raw("{"); j.key("unlocked"); j.boolean(farscape.isMqttPageOn()); j.raw("}");
+#endif
     j.raw(","); j.key("channels"); j.raw("[");
     bool first = true;
     for (int i = 0; i < MAX_GROUP_CHANNELS; i++) {
@@ -690,7 +696,212 @@ bool MyMesh::handleWebApi(bool is_post, const char* op, const char* query, const
     return true;
   }
 
+#if defined(FARSCAPE_MQTT_BRIDGE)
+  if (handleBridgeApi(is_post, op, query, body, body_len, reply, reply_size, status)) return true;
+#endif
   return false;
 }
+
+#if defined(FARSCAPE_MQTT_BRIDGE)
+// ---------- MQTT mesh bridge (hidden: the /mqtt page, turned on from the version line in the web page's Settings, or
+// by typing skippy on the T-Deck's Device screen)
+
+namespace {
+
+constexpr const char* kBridgeFile = "/farscape_mqtt";
+constexpr size_t kBridgeTextSize = 512;
+
+bool bridgeHostOk(const char* h) {
+  for (; *h; h++) {
+    const char c = *h;
+    if (!isalnum((unsigned char)c) && c != '.' && c != '-' && c != '_') return false;
+  }
+  return true;
+}
+
+bool printable(const char* s) {
+  for (; *s; s++) {
+    if ((unsigned char)*s < 0x20 || *s == 0x7f) return false;
+  }
+  return true;
+}
+
+bool setText(char* dest, size_t size, const char* v) {
+  if (strlen(v) >= size || !printable(v)) return false;
+  StrHelper::strncpy(dest, v, size);
+  return true;
+}
+
+// Applies one setting. Returns why it can't be used, or nullptr.
+const char* applyBridgeSetting(MQTTBridgeConfig& c, bool& unlocked, const char* k, const char* v) {
+  if (strcmp(k, "unlocked") == 0) unlocked = v[0] == '1';
+  else if (strcmp(k, "enabled") == 0) c.enabled = v[0] == '1';
+  else if (strcmp(k, "host") == 0) {
+    if (!bridgeHostOk(v) || !setText(c.host, sizeof(c.host), v)) return "use a host name or address only, without http:// or a port";
+  } else if (strcmp(k, "port") == 0) {
+    const long n = atol(v);
+    if (n < 1 || n > 65535) return "use a port from 1 to 65535";
+    c.port = (uint16_t)n;
+  } else if (strcmp(k, "username") == 0) {
+    if (!setText(c.username, sizeof(c.username), v)) return "username too long";
+  } else if (strcmp(k, "password") == 0) {
+    if (!setText(c.password, sizeof(c.password), v)) return "password too long";
+  } else if (strcmp(k, "secret") == 0) {
+    // empty: the default
+    if (!setText(c.secret, sizeof(c.secret), v[0] ? v : MQTT_BRIDGE_DEFAULT_SECRET)) return "use a bridge secret of up to 15 characters";
+  } else if (strcmp(k, "delay") == 0) {
+    const long n = atol(v);
+    if (n < 0 || n > 10000) return "use a delay from 0 to 10000 ms";
+    c.delay_ms = (uint16_t)n;
+  } else if (strcmp(k, "source") == 0) {
+    if (strcmp(v, "sent") == 0) c.source = MQTTBridgeConfig::kSourceSent;
+    else if (strcmp(v, "heard") == 0) c.source = MQTTBridgeConfig::kSourceHeard;
+    else return "source is sent or heard";
+  } else if (strcmp(k, "toLora") == 0) c.to_lora = v[0] == '1';
+  // other keys are ignored, so a newer page or file still works
+  return nullptr;
+}
+
+// Applies "key=value" lines (the file, or a request's body) in `text`, which it changes.
+const char* applyBridgeText(MQTTBridgeConfig& c, bool& unlocked, char* text) {
+  char* save = nullptr;
+  for (char* line = strtok_r(text, "\n", &save); line != nullptr; line = strtok_r(nullptr, "\n", &save)) {
+    const size_t n = strlen(line);
+    if (n > 0 && line[n - 1] == '\r') line[n - 1] = 0;
+    char* eq = strchr(line, '=');
+    if (eq == nullptr) continue;
+    *eq = 0;
+    const char* why = applyBridgeSetting(c, unlocked, line, eq + 1);
+    if (why != nullptr) return why;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+void MyMesh::loadBridgeSettings() {
+  MQTTBridgeConfig c;
+  bool unlocked = false;
+  FILESYSTEM* fs = _store->getPrimaryFS();
+  if (fs != nullptr && fs->exists(kBridgeFile)) {
+    File f = fs->open(kBridgeFile, "r");
+    if (f) {
+      char text[kBridgeTextSize];
+      const int n = f.read(reinterpret_cast<uint8_t*>(text), sizeof(text) - 1);
+      f.close();
+      text[n > 0 ? n : 0] = 0;
+      MQTTBridgeConfig read = c;
+      if (applyBridgeText(read, unlocked, text) == nullptr) c = read;
+    }
+  }
+  if (!unlocked) c.enabled = false;
+  farscape.setMqttPage(unlocked);
+  bridge.configure(c);
+}
+
+bool MyMesh::saveBridgeSettings() {
+  FILESYSTEM* fs = _store->getPrimaryFS();
+  if (fs == nullptr) return false;
+  File f = fs->open(kBridgeFile, "w");
+  if (!f) return false;
+  const MQTTBridgeConfig& c = bridge.config();
+  f.printf("unlocked=%d\nenabled=%d\nhost=%s\nport=%u\nusername=%s\npassword=%s\nsecret=%s\ndelay=%u\nsource=%s\ntoLora=%d\n",
+           farscape.isMqttPageOn() ? 1 : 0, c.enabled ? 1 : 0, c.host, (unsigned)c.port, c.username, c.password,
+           c.secret, (unsigned)c.delay_ms, c.source == MQTTBridgeConfig::kSourceHeard ? "heard" : "sent",
+           c.to_lora ? 1 : 0);
+  f.close();
+  return true;
+}
+
+bool MyMesh::setBridgeUnlocked(bool on) {
+  farscape.setMqttPage(on);
+  if (!on && bridge.config().enabled) {  // hidden again: the bridge goes off too
+    MQTTBridgeConfig c = bridge.config();
+    c.enabled = false;
+    bridge.configure(c);
+  }
+  return saveBridgeSettings();
+}
+
+bool MyMesh::handleBridgeApi(bool is_post, const char* op, const char* query, const char* body, size_t body_len,
+                             char* reply, size_t reply_size, int* status) {
+  Json j(reply, reply_size);
+  *status = 200;
+
+  if (is_post && strcmp(op, "mqtt-unlock") == 0) {
+    // ?on=1 shows the /mqtt page (the web page's hidden switch, as the T-Deck's); ?on=0 hides it and turns the bridge off
+    char v[4];
+    if (!queryValue(query, "on", v, sizeof(v))) {
+      error(j, status, 400, "missing on");
+      return true;
+    }
+    if (!setBridgeUnlocked(v[0] == '1')) {
+      error(j, status, 500, "couldn't save");
+      return true;
+    }
+    j.raw("{\"ok\":true}");
+    return true;
+  }
+
+  if (strcmp(op, "mqtt") != 0) return false;
+  if (!farscape.isMqttPageOn()) {
+    error(j, status, 404, "not found");
+    return true;
+  }
+
+  if (is_post) {
+    // body: "key=value" lines (enabled, host, port, username, password, secret, delay, source, toLora); keys left
+    // out keep their value, and an empty secret is the default
+    char text[FARSCAPE_BRIDGE_BODY_SIZE];
+    if (body_len >= sizeof(text)) {
+      error(j, status, 413, "too long");
+      return true;
+    }
+    memcpy(text, body, body_len);
+    text[body_len] = 0;
+    MQTTBridgeConfig c = bridge.config();
+    bool unlocked = true;
+    const char* why = applyBridgeText(c, unlocked, text);
+    if (why != nullptr) {
+      error(j, status, 400, why);
+      return true;
+    }
+    if (c.enabled && c.host[0] == 0) {
+      error(j, status, 400, "set the broker's host first");
+      return true;
+    }
+    bridge.configure(c);
+    if (!saveBridgeSettings()) {
+      error(j, status, 500, "couldn't save");
+      return true;
+    }
+    j.raw("{\"ok\":true}");
+    return true;
+  }
+
+  const MQTTBridgeConfig& c = bridge.config();
+  j.raw("{");
+  j.key("enabled"); j.boolean(c.enabled);
+  j.raw(","); j.key("host"); j.str(c.host);
+  j.raw(","); j.key("port"); j.u32(c.port);
+  j.raw(","); j.key("username"); j.str(c.username);
+  j.raw(","); j.key("password"); j.boolean(c.password[0] != 0);
+  // empty while it's the default, so the page can leave it blank
+  j.raw(","); j.key("secret"); j.str(strcmp(c.secret, MQTT_BRIDGE_DEFAULT_SECRET) == 0 ? "" : c.secret);
+  j.raw(","); j.key("delay"); j.u32(c.delay_ms);
+  j.raw(","); j.key("source"); j.str(c.source == MQTTBridgeConfig::kSourceHeard ? "heard" : "sent");
+  j.raw(","); j.key("toLora"); j.boolean(c.to_lora);
+  j.raw(","); j.key("repeat"); j.boolean(_prefs.isRepeatEn());
+  j.raw(","); j.key("topic"); j.str(MQTTBridge::kTopic);
+  j.raw(","); j.key("wifi"); j.boolean(farscape.isStationUp());
+  j.raw(","); j.key("connected"); j.boolean(bridge.isConnected());
+  j.raw(","); j.key("state"); j.str(bridge.stateText());
+  j.raw(","); j.key("sent"); j.u32(bridge.sentCount());
+  j.raw(","); j.key("received"); j.u32(bridge.receivedCount());
+  j.raw(","); j.key("rejected"); j.u32(bridge.rejectedCount());
+  j.raw("}");
+  return true;
+}
+#endif
 
 #endif

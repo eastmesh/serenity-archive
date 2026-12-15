@@ -237,7 +237,7 @@ bool WebPanelServer::start() {
   http.server_port = 80;
   // Plain sockets are cheap, so a few browsers can stay connected at once.
   http.max_open_sockets = 4;
-  http.max_uri_handlers = 14;
+  http.max_uri_handlers = 16;
   http.max_resp_headers = 6;
   http.backlog_conn = 2;
   http.recv_wait_timeout = 15;
@@ -287,6 +287,10 @@ bool WebPanelServer::start() {
   httpd_uri_t portal_done_uri = {.uri = "/portal", .method = HTTP_POST, .handler = &WebPanelServer::handlePortalDone, .user_ctx = &_route_context};
   httpd_register_uri_handler(_server, &portal_uri);
   httpd_register_uri_handler(_server, &portal_done_uri);
+#if defined(FARSCAPE_MQTT_BRIDGE)
+  httpd_uri_t mqtt_uri = {.uri = "/mqtt", .method = HTTP_GET, .handler = &WebPanelServer::handleMqtt, .user_ctx = &_route_context};
+  httpd_register_uri_handler(_server, &mqtt_uri);
+#endif
   httpd_register_err_handler(_server, HTTPD_404_NOT_FOUND, &WebPanelServer::handleNotFound);
 
 
@@ -380,6 +384,21 @@ esp_err_t WebPanelServer::handlePortalDone(httpd_req_t* req) {
     ctx->self->_portal->markDone(socketIpv4(httpd_req_to_sockfd(req), true));
   }
   return sendRedirect(req, "303 See Other", "/portal?done=1");
+}
+
+// The hidden MQTT bridge page: not found unless it has been turned on in Settings.
+esp_err_t WebPanelServer::handleMqtt(httpd_req_t* req) {
+#if defined(FARSCAPE_MQTT_BRIDGE)
+  auto* ctx = static_cast<RouteContext*>(req->user_ctx);
+  if (ctx != nullptr && ctx->self != nullptr && ctx->self->_runner != nullptr && ctx->self->_runner->isMqttPageOn()) {
+    ctx->self->noteActivity();
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    markCloseAfterSend(req);
+    return finishAndClose(req, sendGzipPage(req, kCompanionPanelMqttGz, kCompanionPanelMqttGzLen));
+  }
+#endif
+  return handleNotFound(req, HTTPD_404_NOT_FOUND);
 }
 
 esp_err_t WebPanelServer::handleNotFound(httpd_req_t* req, httpd_err_code_t error) {
