@@ -52,7 +52,7 @@ public:
   // Main loop: publishes a packet (once; packets that came from the broker are not sent back).
   void sendPacket(const mesh::Packet* packet);
   // True for a packet that recently came in from the broker.
-  bool wasBridgedIn(const mesh::Packet* packet) { return _bridged_in.wasSeen(packet); }
+  bool wasBridgedIn(const mesh::Packet* packet) { return _bridged_in != nullptr && _bridged_in->wasSeen(packet); }
 
   bool isConnected() const { return _connected; }
   // A few words on where the connection is, for the settings page.
@@ -76,6 +76,7 @@ private:
   bool startClient();
   void stopClient();
   void inject(const uint8_t* data, size_t len);
+  bool ensureTables();
   void crypt(uint8_t* data, size_t len) const;
   static uint16_t fletcher16(const uint8_t* data, size_t len);
 
@@ -90,8 +91,10 @@ private:
   unsigned long _retry_at = 0;
   uint8_t _failures = 0;
   uint32_t _sent = 0, _received = 0, _rejected = 0;
-  SimpleMeshTables _seen;        // sent or received over the bridge: not sent again
-  SimpleMeshTables _bridged_in;  // came from the broker
+  // Made when the bridge is first turned on (2.6 KB, in PSRAM where there is some), so a bridge that is off costs
+  // boards without PSRAM almost no RAM.
+  SimpleMeshTables* _seen = nullptr;        // sent or received over the bridge: not sent again
+  SimpleMeshTables* _bridged_in = nullptr;  // came from the broker
 };
 
 #endif

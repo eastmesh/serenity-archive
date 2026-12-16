@@ -51,8 +51,9 @@ Xiao C6 78%, Xiao S3 41%, T-Deck 24%. Xiao C3 would need 101%, Generic E22
 105%. A smaller MQTT client of our own (plain MQTT over TCP is all the bridge
 needs) would be about 10 KB and would fit these too.
 
-Boards without PSRAM run the bridge from internal RAM: about 3.5 KB always,
-plus the MQTT task and buffers (roughly 10 KB) while it's connected. Not yet
+Boards without PSRAM run the bridge from internal RAM: about 1 KB always,
+about 2.5 KB more for its seen-packet tables once it's first turned on, plus
+the MQTT task and buffers (roughly 10 KB) while it's connected. Not yet
 tried on real hardware without PSRAM.
 
 Turning it on

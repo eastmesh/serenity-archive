@@ -3,7 +3,9 @@
 #if defined(ESP_PLATFORM) && defined(FARSCAPE_MQTT_BRIDGE)
 
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_idf_version.h>
+#include <new>
 
 namespace {
 constexpr unsigned long kRetryBaseMs = 10000;
@@ -19,6 +21,17 @@ const char* const MQTTBridge::kTopic = "meshcore/bridge/packets";
 
 MQTTBridge::MQTTBridge(mesh::PacketManager* mgr) : _mgr(mgr) {}
 
+bool MQTTBridge::ensureTables() {
+  auto make = []() -> SimpleMeshTables* {
+    void* p = heap_caps_malloc(sizeof(SimpleMeshTables), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (p == nullptr) p = heap_caps_malloc(sizeof(SimpleMeshTables), MALLOC_CAP_8BIT);
+    return p != nullptr ? new (p) SimpleMeshTables() : nullptr;
+  };
+  if (_seen == nullptr) _seen = make();
+  if (_bridged_in == nullptr) _bridged_in = make();
+  return _seen != nullptr && _bridged_in != nullptr;
+}
+
 void MQTTBridge::configure(const MQTTBridgeConfig& cfg) {
   stopClient();
   _cfg = cfg;
@@ -27,6 +40,7 @@ void MQTTBridge::configure(const MQTTBridgeConfig& cfg) {
   _cfg.password[sizeof(_cfg.password) - 1] = 0;
   _cfg.secret[sizeof(_cfg.secret) - 1] = 0;
   if (_cfg.port == 0) _cfg.port = 1883;
+  if (_cfg.enabled) ensureTables();
   _failures = 0;
   _retry_at = 0;
 }
@@ -153,7 +167,7 @@ void MQTTBridge::loop(bool wifi_up) {
     return;
   }
   if (_client == nullptr && (_retry_at == 0 || (long)(millis() - _retry_at) >= 0)) {
-    if (!startClient()) {
+    if (!ensureTables() || !startClient()) {
       if (_failures < 255) _failures++;
       _retry_at = millis() + retryDelay(_failures - 1);
     }
@@ -199,20 +213,24 @@ void MQTTBridge::inject(const uint8_t* data, size_t len) {
     _rejected++;
     return;
   }
-  if (_seen.wasSeen(pkt)) {
+  if (_seen == nullptr || _bridged_in == nullptr) {
+    _mgr->free(pkt);
+    return;
+  }
+  if (_seen->wasSeen(pkt)) {
     _mgr->free(pkt);  // already sent or received over the bridge
     return;
   }
-  _seen.markSeen(pkt);
-  _bridged_in.markSeen(pkt);
+  _seen->markSeen(pkt);
+  _bridged_in->markSeen(pkt);
   _received++;
   _mgr->queueInbound(pkt, millis() + _cfg.delay_ms);
 }
 
 void MQTTBridge::sendPacket(const mesh::Packet* packet) {
-  if (!_connected || _client == nullptr || packet == nullptr) return;
-  if (_seen.wasSeen(packet)) return;
-  _seen.markSeen(packet);
+  if (!_connected || _client == nullptr || packet == nullptr || _seen == nullptr) return;
+  if (_seen->wasSeen(packet)) return;
+  _seen->markSeen(packet);
 
   uint8_t buf[kMaxMessage + 8];
   const uint8_t plen = packet->writeTo(buf + 4);
