@@ -55,7 +55,7 @@ The page follows the system's light or dark setting.
 There are web companion builds for 47 ESP32 boards (ESP32, ESP32-S3, ESP32-C3 and ESP32-C6), including:
 
 - **Heltec:** V2, V3, V4 and V4 R8 (OLED or TFT), Wireless Stick Lite V3, Wireless Tracker and Tracker V2, Wireless Paper, Vision Master E213, E290 and T190, CT62, RC32
-- **LilyGo:** T-Beam, T-Beam 1W, T-Beam Supreme, T-Deck, T3-S3, T-LoRa V2.1-1.6, T-LoRa C6, T-ETH Elite
+- **LilyGo:** T-Beam, T-Beam 1W, T-Beam Supreme, T-Deck and T-Deck Plus (SX1262), T3-S3, T-LoRa V2.1-1.6, T-LoRa C6, T-ETH Elite
 - **Seeed Xiao:** ESP32-S3 (several radio add-ons), ESP32-C3, ESP32-C6
 - **Elecrow ThinkNode:** M2, M5, M7, M9
 - **Others:** Station G2 and G3, RAK3112, Ebyte EoRa-S3, DFRobot LoRaWAN ESP32-S3, Waveshare ESP32-S3 LR1121, Meshnology W12, Meshadventurer, M5Stack Unit C6L, Meshimi, WHY2025 badge, Nibble Screen and Zero Connect, Tenstar ESP32-C3, generic ESP32 with an E22 module, and two ESP32-C3 ExpressLRS receivers

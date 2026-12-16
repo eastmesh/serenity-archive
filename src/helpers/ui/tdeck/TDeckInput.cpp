@@ -47,6 +47,11 @@ int16_t take(volatile int16_t& count) {
 
 void TDeckInput::begin(TwoWire& wire) {
   _wire = &wire;
+  // A warm reset can leave the ESP32-C3 in raw matrix mode after other firmware.
+  // Older keyboards already send characters and ignore this command.
+  wire.beginTransmission((uint8_t)TDECK_KEYBOARD_ADDR);
+  wire.write((uint8_t)0x04);  // LILYGO_KB_MODE_KEY_CMD
+  wire.endTransmission();
   _ball = trackball::Filter(ballConfig(_ball_speed));
   const int pins[] = {PIN_TRACKBALL_UP, PIN_TRACKBALL_DOWN, PIN_TRACKBALL_LEFT, PIN_TRACKBALL_RIGHT};
   void (*handlers[])() = {onUp, onDown, onLeft, onRight};

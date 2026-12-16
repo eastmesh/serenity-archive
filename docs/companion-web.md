@@ -49,7 +49,7 @@ None of these builds has been tested on hardware yet. They all compile, except t
 | LilyGo T-Beam (SX1262 or SX1276) | `Tbeam_SX1262_companion_radio_web`<br>`Tbeam_SX1276_companion_radio_web` | ESP32 | 2,000 |  |
 | LilyGo T-Beam 1W | `LilyGo_TBeam_1W_companion_radio_web` | ESP32-S3 | 2,000 |  |
 | LilyGo T-Beam Supreme | `T_Beam_S3_Supreme_SX1262_companion_radio_web` | ESP32-S3 | 2,000 |  |
-| LilyGo T-Deck | `LilyGo_TDeck_companion_radio_web` | ESP32-S3 | 2,000 | with [chat on the device](#chat-on-the-t-deck) |
+| LilyGo T-Deck and T-Deck Plus (SX1262) | `LilyGo_TDeck_companion_radio_web` | ESP32-S3 | 2,000 | with [chat on the device](#chat-on-the-t-deck) |
 | LilyGo T-ETH Elite | `LilyGo_TETH_Elite_sx1262_companion_radio_web` | ESP32-S3 | 2,000 |  |
 | LilyGo T-LoRa C6 | `LilyGo_Tlora_C6_companion_radio_web` | ESP32-C6 | 160 |  |
 | LilyGo T-LoRa V2.1-1.6 | `LilyGo_TLora_V2_1_1_6_companion_radio_web` | ESP32 | 160 |  |
@@ -154,6 +154,12 @@ Direct messages are marked **Not confirmed** when no acknowledgement arrives and
 The device's clock is set from network time while it's on your Wi-Fi. On the setup network, the page gives it your browser's time instead.
 
 ## Chat on the T-Deck
+
+Use `LilyGo_TDeck_companion_radio_web` for both the original T-Deck and T-Deck Plus with an SX1262. Choose a radio preset that matches your module (433, 868 or 915 MHz), antenna and local network before transmitting. Boards without a radio cannot run this mesh build. T-Deck V2 and Pro use different hardware.
+
+The original works without GPS or with a Grove UART NMEA receiver. The Plus uses that UART for its built-in GPS, so leave Grove free. At startup the firmware checks for GPS data and tries 38,400, 9,600 and 115,200 baud when data arrives. See [LilyGO’s hardware guide](https://github.com/Xinyuan-LilyGO/LilyGoLib/blob/master/docs/hardware/lilygo-t-deck.md).
+
+If the screen shows **SX1262 startup failed**, the radio failed both startup attempts. Connect USB, open the serial monitor at 115200 baud and reset the board. Include the number after `ERROR: radio init failed:` and the board model and band when reporting the problem.
 
 The T-Deck build lets you chat on the T-Deck itself, with its touch screen, keyboard and trackball, without a phone or browser. It uses the same message history, contacts and channels as the web page, which works alongside it: a message sent from either shows up on both.
 

@@ -18,7 +18,7 @@ public:
   static constexpr int kWidth = 320;
   static constexpr int kHeight = 240;
 
-  TDeckDisplay();
+  explicit TDeckDisplay(SPIClass& spi);
 
   bool begin();
   // Where to draw: the frame buffer, or the panel itself if there was no memory for one.
@@ -63,7 +63,7 @@ private:
     bool ready() const { return buffer != nullptr; }
   };
 
-  SPIClass _spi;
+  SPIClass& _spi;
   Adafruit_ST7789 _panel;
   void pulseTo(int level);
 

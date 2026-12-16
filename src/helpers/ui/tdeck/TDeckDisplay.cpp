@@ -24,8 +24,8 @@ bool TDeckDisplay::Frame::allocate() {
 }
 
 // The panel's bus is the same hardware SPI as the radio's (HSPI, same pins), as in ST7789LCDDisplay.
-TDeckDisplay::TDeckDisplay()
-    : DisplayDriver(kWidth, kHeight), _spi(HSPI), _panel(&_spi, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST),
+TDeckDisplay::TDeckDisplay(SPIClass& spi)
+    : DisplayDriver(kWidth, kHeight), _spi(spi), _panel(&_spi, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST),
       _isOn(false), _backlight(false), _color(0xFFFF) {}
 
 bool TDeckDisplay::begin() {
